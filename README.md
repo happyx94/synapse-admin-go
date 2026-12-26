@@ -103,7 +103,7 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, MakeRoomAdmin, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
-| Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.159+) |
+| Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
 | Server | Version, SendNotice, SendNoticeContent |
 
 Missing something you use? Open an issue or a PR.

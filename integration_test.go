@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -90,6 +91,14 @@ func TestIntegration(t *testing.T) {
 	if ok, err := c.Users.IsAdmin(ctx, who.UserID); !ok || err != nil {
 		t.Fatalf("IsAdmin(self) = %v, %v", ok, err)
 	}
+	// The tests send a burst of messages; lift the message rate limit.
+	if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(who.UserID)+"/override_ratelimit", nil,
+		map[string]int{"messages_per_second": 0, "burst_count": 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c.Do(context.Background(), http.MethodDelete, "/_synapse/admin/v1/users/"+seg(who.UserID)+"/override_ratelimit", nil, nil, nil)
+	})
 
 	t.Run("users", func(t *testing.T) {
 		uid := fmt.Sprintf("@it%d:%s", time.Now().UnixNano(), server)
@@ -271,6 +280,56 @@ func TestIntegration(t *testing.T) {
 		}
 		if err := c.Rooms.SetBlocked(ctx, cr.RoomID, false); err != nil {
 			t.Fatal(err)
+		}
+
+		// Purge history: everything before a cutoff, then poll it to the end.
+		for i := 0; i < 3; i++ {
+			clientAPI(t, base, tok, "PUT", fmt.Sprintf("/_matrix/client/v3/rooms/%s/send/m.room.message/old%d%s", cr.RoomID, i, alias),
+				"application/json", []byte(`{"msgtype":"m.text","body":"old"}`), nil)
+		}
+		time.Sleep(50 * time.Millisecond)
+		var sent struct {
+			EventID string `json:"event_id"`
+		}
+		clientAPI(t, base, tok, "PUT", "/_matrix/client/v3/rooms/"+cr.RoomID+"/send/m.room.message/new"+alias,
+			"application/json", []byte(`{"msgtype":"m.text","body":"new"}`), &sent)
+		// Take the cutoff from the server's clock, not ours: everything before "new".
+		var ev struct {
+			OriginServerTS int64 `json:"origin_server_ts"`
+		}
+		clientAPI(t, base, tok, "GET", "/_matrix/client/v3/rooms/"+cr.RoomID+"/event/"+url.PathEscape(sent.EventID), "application/json", nil, &ev)
+		cutoff := ev.OriginServerTS
+		purgeID, err := c.Rooms.PurgeHistory(ctx, cr.RoomID, PurgeHistoryRequest{PurgeUpToTS: cutoff, DeleteLocalEvents: true})
+		if err != nil || purgeID == "" {
+			t.Fatalf("purge history: %q %v", purgeID, err)
+		}
+		var ps *PurgeStatus
+		eventually(t, "history purge", func() bool {
+			ps, err = c.Rooms.PurgeHistoryStatus(ctx, purgeID)
+			return err == nil && ps.Done()
+		})
+		if ps.Status != PurgeStatusComplete {
+			t.Errorf("purge status: %+v", ps)
+		}
+		var page struct {
+			Chunk []struct {
+				Content struct {
+					Body string `json:"body"`
+				} `json:"content"`
+			} `json:"chunk"`
+		}
+		clientAPI(t, base, tok, "GET", "/_matrix/client/v3/rooms/"+cr.RoomID+"/messages?dir=b&limit=100", "application/json", nil, &page)
+		var bodies []string
+		for _, e := range page.Chunk {
+			if e.Content.Body != "" {
+				bodies = append(bodies, e.Content.Body)
+			}
+		}
+		if slices.Contains(bodies, "old") || !slices.Contains(bodies, "new") {
+			t.Errorf("messages after purge: %q", bodies)
+		}
+		if _, err := c.Rooms.PurgeHistoryStatus(ctx, "no-such-purge"); !IsNotFound(err) {
+			t.Errorf("unknown purge id: %v", err)
 		}
 
 		delID, err := c.Rooms.Delete(ctx, cr.RoomID, DeleteRoomRequest{})

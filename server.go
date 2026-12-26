@@ -84,7 +84,7 @@ const (
 	JobPopulateStatsProcessRooms = "populate_stats_process_rooms"
 	JobRegenerateDirectory       = "regenerate_directory"
 	// JobEventResign re-signs locally sent events with the current signing
-	// key. Use StartEventResign to pass its options. Synapse 1.159 or newer.
+	// key. Use StartEventResign to pass its options. Synapse 1.152 or newer.
 	JobEventResign = "event_resign"
 )
 
@@ -107,7 +107,7 @@ func (s *BackgroundUpdatesService) StartJob(ctx context.Context, jobName string)
 }
 
 // StartEventResign schedules an event_resign job, typically after rotating
-// the server's signing key. It needs Synapse 1.159 or newer.
+// the server's signing key. It needs Synapse 1.152 or newer.
 func (s *BackgroundUpdatesService) StartEventResign(ctx context.Context, opts EventResignOptions) error {
 	body := map[string]any{"job_name": JobEventResign}
 	if opts.OldKey != "" {

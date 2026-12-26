@@ -3,6 +3,7 @@ package synapseadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"iter"
 	"net/http"
 	"net/url"
@@ -284,18 +285,30 @@ func (s *RoomsService) DeleteStatusesForRoom(ctx context.Context, roomID string)
 }
 
 // PurgeHistoryRequest is the body of POST /_synapse/admin/v1/purge_history/<room_id>.
-// Set exactly one of PurgeUpToEventID or PurgeUpToTS.
+// Set exactly one of PurgeUpToEventID or PurgeUpToTS. Synapse keeps room
+// state and always keeps the most recent message.
 type PurgeHistoryRequest struct {
+	// PurgeUpToEventID purges events before this one. The event itself, and
+	// others at the same depth, are kept.
 	PurgeUpToEventID string `json:"purge_up_to_event_id,omitempty"`
-	// PurgeUpToTS is a Unix timestamp in milliseconds.
+	// PurgeUpToTS purges events received before this Unix timestamp in
+	// milliseconds. Synapse may answer 404 when the room has no events that old.
 	PurgeUpToTS int64 `json:"purge_up_to_ts,omitempty"`
-	// DeleteLocalEvents also purges events sent by local users.
+	// DeleteLocalEvents also purges events sent by local users. By default
+	// they are kept, since they may be the only copy.
 	DeleteLocalEvents bool `json:"delete_local_events,omitempty"`
 }
 
 // PurgeHistory starts purging old events from a room and returns a purge ID
-// for PurgeHistoryStatus.
+// for PurgeHistoryStatus. It returns an error without calling Synapse unless
+// exactly one of req.PurgeUpToEventID and req.PurgeUpToTS is set.
 func (s *RoomsService) PurgeHistory(ctx context.Context, roomID string, req PurgeHistoryRequest) (string, error) {
+	switch {
+	case req.PurgeUpToEventID != "" && req.PurgeUpToTS != 0:
+		return "", errors.New("synapseadmin: set PurgeUpToEventID or PurgeUpToTS, not both")
+	case req.PurgeUpToEventID == "" && req.PurgeUpToTS <= 0:
+		return "", errors.New("synapseadmin: PurgeHistory needs PurgeUpToEventID or a positive PurgeUpToTS")
+	}
 	var r struct {
 		PurgeID string `json:"purge_id"`
 	}
@@ -303,14 +316,27 @@ func (s *RoomsService) PurgeHistory(ctx context.Context, roomID string, req Purg
 	return r.PurgeID, err
 }
 
-// PurgeStatus is the state of a history purge. Status is "active",
-// "complete" or "failed"; Error is set when it failed.
+// Purge status values.
+const (
+	PurgeStatusActive   = "active"
+	PurgeStatusComplete = "complete"
+	PurgeStatusFailed   = "failed"
+)
+
+// PurgeStatus is the state of a history purge. Status is one of the
+// PurgeStatus constants; Error is set when it failed.
 type PurgeStatus struct {
 	Status string `json:"status"`
 	Error  string `json:"error"`
 }
 
+// Done reports whether the purge finished, successfully or not.
+func (p *PurgeStatus) Done() bool {
+	return p.Status == PurgeStatusComplete || p.Status == PurgeStatusFailed
+}
+
 // PurgeHistoryStatus returns the state of a purge started by PurgeHistory.
+// Synapse forgets finished purges after a while and answers 404 for them.
 func (s *RoomsService) PurgeHistoryStatus(ctx context.Context, purgeID string) (*PurgeStatus, error) {
 	var r PurgeStatus
 	if err := s.c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/purge_history_status/"+seg(purgeID), nil, nil, &r); err != nil {

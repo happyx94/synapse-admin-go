@@ -502,3 +502,62 @@ func TestBaseURLWithPathPrefix(t *testing.T) {
 		t.Errorf("GET sent a body: %q", ft.reqs[0].body)
 	}
 }
+
+func TestRoomsPurgeHistory(t *testing.T) {
+	c, ft := newTestClient(t,
+		fakeResp{body: `{"purge_id":"pUrGe1"}`},
+		fakeResp{body: `{"purge_id":"pUrGe2"}`},
+		fakeResp{body: `{"status":"active"}`},
+		fakeResp{body: `{"status":"failed","error":"boom"}`},
+		fakeResp{status: 404, body: `{"errcode":"M_NOT_FOUND","error":"purge id 'x' not found"}`},
+	)
+	ctx := context.Background()
+	id, err := c.Rooms.PurgeHistory(ctx, "!aaa:example.org", PurgeHistoryRequest{PurgeUpToTS: 1700000000000, DeleteLocalEvents: true})
+	if err != nil || id != "pUrGe1" {
+		t.Fatalf("id = %q, err = %v", id, err)
+	}
+	if r := ft.reqs[0]; r.method != "POST" || r.uri != "/_synapse/admin/v1/purge_history/%21aaa:example.org" {
+		t.Errorf("request = %s %s", r.method, r.uri)
+	}
+	m := bodyMap(t, ft.reqs[0].body)
+	if m["purge_up_to_ts"] != float64(1700000000000) || m["delete_local_events"] != true || len(m) != 2 {
+		t.Errorf("body = %v", m)
+	}
+	if _, err := c.Rooms.PurgeHistory(ctx, "!aaa:example.org", PurgeHistoryRequest{PurgeUpToEventID: "$ev/1"}); err != nil {
+		t.Fatal(err)
+	}
+	m = bodyMap(t, ft.reqs[1].body)
+	if m["purge_up_to_event_id"] != "$ev/1" || len(m) != 1 {
+		t.Errorf("event body = %v", m)
+	}
+
+	st, err := c.Rooms.PurgeHistoryStatus(ctx, "pUrGe1")
+	if err != nil || st.Done() || st.Status != PurgeStatusActive {
+		t.Fatalf("active status = %+v %v", st, err)
+	}
+	if got := ft.reqs[2].uri; got != "/_synapse/admin/v1/purge_history_status/pUrGe1" {
+		t.Errorf("status uri = %s", got)
+	}
+	st, err = c.Rooms.PurgeHistoryStatus(ctx, "pUrGe2")
+	if err != nil || !st.Done() || st.Status != PurgeStatusFailed || st.Error != "boom" {
+		t.Fatalf("failed status = %+v %v", st, err)
+	}
+	if _, err := c.Rooms.PurgeHistoryStatus(ctx, "x"); !IsNotFound(err) {
+		t.Errorf("unknown purge err = %v", err)
+	}
+}
+
+func TestRoomsPurgeHistoryNeedsOneCutoff(t *testing.T) {
+	c, _ := newTestClient(t)
+	ctx := context.Background()
+	for _, req := range []PurgeHistoryRequest{
+		{},
+		{DeleteLocalEvents: true},
+		{PurgeUpToTS: -5},
+		{PurgeUpToEventID: "$ev", PurgeUpToTS: 1700000000000},
+	} {
+		if _, err := c.Rooms.PurgeHistory(ctx, "!aaa:example.org", req); err == nil {
+			t.Errorf("%+v: no error", req)
+		}
+	}
+}
