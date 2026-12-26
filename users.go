@@ -323,12 +323,18 @@ type Connection struct {
 
 // Whois describes a user's active sessions, keyed by device ID.
 type Whois struct {
-	UserID  string `json:"user_id"`
-	Devices map[string]struct {
-		Sessions []struct {
-			Connections []Connection `json:"connections"`
-		} `json:"sessions"`
-	} `json:"devices"`
+	UserID  string                 `json:"user_id"`
+	Devices map[string]WhoisDevice `json:"devices"`
+}
+
+// WhoisDevice lists the sessions seen for one device.
+type WhoisDevice struct {
+	Sessions []WhoisSession `json:"sessions"`
+}
+
+// WhoisSession lists the connections in one session.
+type WhoisSession struct {
+	Connections []Connection `json:"connections"`
 }
 
 // Whois returns session information for a user.
@@ -353,8 +359,8 @@ func (s *UsersService) UsernameAvailable(ctx context.Context, localpart string) 
 	return r.Available, err
 }
 
-// Media is a piece of local media uploaded by a user.
-type Media struct {
+// UserMedia is a piece of local media uploaded by a user.
+type UserMedia struct {
 	MediaID            string `json:"media_id"`
 	MediaType          string `json:"media_type"`
 	MediaLength        int64  `json:"media_length"`
@@ -365,24 +371,40 @@ type Media struct {
 	SafeFromQuarantine bool   `json:"safe_from_quarantine"`
 }
 
-// MediaList is one page of a user's media.
-type MediaList struct {
-	Media     []Media   `json:"media"`
-	NextToken PageToken `json:"next_token"`
-	Total     int       `json:"total"`
+// UnmarshalJSON accepts flags sent as booleans or as 0/1.
+func (m *UserMedia) UnmarshalJSON(b []byte) error {
+	type plain UserMedia
+	var v struct {
+		plain
+		SafeFromQuarantine flexBool `json:"safe_from_quarantine"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*m = UserMedia(v.plain)
+	m.SafeFromQuarantine = bool(v.SafeFromQuarantine)
+	return nil
 }
 
-// ListMediaOptions pages GET /_synapse/admin/v1/users/<user_id>/media.
-type ListMediaOptions struct {
+// UserMediaList is one page of a user's media.
+type UserMediaList struct {
+	Media     []UserMedia `json:"media"`
+	NextToken PageToken   `json:"next_token"`
+	Total     int         `json:"total"`
+}
+
+// ListUserMediaOptions pages GET /_synapse/admin/v1/users/<user_id>/media.
+type ListUserMediaOptions struct {
 	From  PageToken
 	Limit int
-	// OrderBy is a field such as "created_ts" (default) or "media_length".
+	// OrderBy is a field such as "created_ts" or "media_length". With neither
+	// OrderBy nor Dir set, Synapse returns newest first.
 	OrderBy string
-	// Dir is "f" (default) or "b".
+	// Dir is "f" (oldest first) or "b".
 	Dir string
 }
 
-func (o *ListMediaOptions) query() url.Values {
+func (o *ListUserMediaOptions) query() url.Values {
 	q := url.Values{}
 	if o == nil {
 		return q
@@ -403,8 +425,8 @@ func (o *ListMediaOptions) query() url.Values {
 }
 
 // Media returns one page of media uploaded by a local user.
-func (s *UsersService) Media(ctx context.Context, userID string, opts *ListMediaOptions) (*MediaList, error) {
-	var l MediaList
+func (s *UsersService) Media(ctx context.Context, userID string, opts *ListUserMediaOptions) (*UserMediaList, error) {
+	var l UserMediaList
 	if err := s.c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/users/"+seg(userID)+"/media", opts.query(), nil, &l); err != nil {
 		return nil, err
 	}
@@ -412,16 +434,16 @@ func (s *UsersService) Media(ctx context.Context, userID string, opts *ListMedia
 }
 
 // AllMedia iterates over every piece of media a local user uploaded.
-func (s *UsersService) AllMedia(ctx context.Context, userID string, opts *ListMediaOptions) iter.Seq2[Media, error] {
-	return func(yield func(Media, error) bool) {
-		o := ListMediaOptions{}
+func (s *UsersService) AllMedia(ctx context.Context, userID string, opts *ListUserMediaOptions) iter.Seq2[UserMedia, error] {
+	return func(yield func(UserMedia, error) bool) {
+		o := ListUserMediaOptions{}
 		if opts != nil {
 			o = *opts
 		}
 		for {
 			page, err := s.Media(ctx, userID, &o)
 			if err != nil {
-				yield(Media{}, err)
+				yield(UserMedia{}, err)
 				return
 			}
 			for _, m := range page.Media {
@@ -439,7 +461,7 @@ func (s *UsersService) AllMedia(ctx context.Context, userID string, opts *ListMe
 
 // DeleteMedia deletes up to limit (0 for the server default) of a user's
 // local media, in the order given by opts, and returns the deleted media IDs.
-func (s *UsersService) DeleteMedia(ctx context.Context, userID string, opts *ListMediaOptions) (*DeletedMedia, error) {
+func (s *UsersService) DeleteMedia(ctx context.Context, userID string, opts *ListUserMediaOptions) (*DeletedMedia, error) {
 	var d DeletedMedia
 	if err := s.c.Do(ctx, http.MethodDelete, "/_synapse/admin/v1/users/"+seg(userID)+"/media", opts.query(), nil, &d); err != nil {
 		return nil, err

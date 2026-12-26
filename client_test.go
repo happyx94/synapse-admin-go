@@ -230,7 +230,8 @@ func TestRoomsGet(t *testing.T) {
 func TestRoomsDeleteAndStatus(t *testing.T) {
 	c, ft := newTestClient(t, fakeResp{body: `{"delete_id":"dEl123"}`}, fakeResp{file: "delete_status.json"})
 	ctx := context.Background()
-	id, err := c.Rooms.Delete(ctx, "!aaa:example.org", DeleteRoomRequest{Block: true, Message: "closed"})
+	no := false
+	id, err := c.Rooms.Delete(ctx, "!aaa:example.org", DeleteRoomRequest{Block: true, Message: "closed", Purge: &no})
 	if err != nil || id != "dEl123" {
 		t.Fatalf("id = %q, err = %v", id, err)
 	}
@@ -241,11 +242,14 @@ func TestRoomsDeleteAndStatus(t *testing.T) {
 	if _, ok := m["new_room_user_id"]; ok {
 		t.Errorf("empty new_room_user_id was sent: %v", m)
 	}
+	if b, _ := json.Marshal(DeleteRoomRequest{}); strings.Contains(string(b), "purge") {
+		t.Errorf("nil Purge was sent: %s", b)
+	}
 	st, err := c.Rooms.DeleteStatus(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Done() || st.DeleteID != "dEl123" || st.ShutdownRoom.NewRoomID != "!new:example.org" || len(st.ShutdownRoom.KickedUsers) != 1 {
+	if !st.Done() || st.DeleteID != "dEl123" || st.RoomID != "!aaa:example.org" || st.ShutdownRoom.NewRoomID != "!new:example.org" || len(st.ShutdownRoom.KickedUsers) != 1 {
 		t.Errorf("status = %+v", st)
 	}
 	if got := ft.reqs[1].uri; got != "/_synapse/admin/v2/rooms/delete_status/dEl123" {
@@ -291,7 +295,7 @@ func TestUsernameAvailable(t *testing.T) {
 	if ok, err := c.Users.UsernameAvailable(ctx, "alice"); ok || err != nil {
 		t.Errorf("taken: %v %v", ok, err)
 	}
-	if ok, err := c.Users.UsernameAvailable(ctx, "BAD NAME"); ok || !HasErrCode(err, ErrCodeInvalidUser) {
+	if ok, err := c.Users.UsernameAvailable(ctx, "BAD NAME"); ok || !HasErrCode(err, ErrCodeInvalidUsername) {
 		t.Errorf("invalid: %v %v", ok, err)
 	}
 }
@@ -310,7 +314,7 @@ func TestErrors(t *testing.T) {
 	if !IsNotFound(err) || !errors.Is(err, &Error{ErrCode: ErrCodeNotFound}) || !errors.Is(err, &Error{StatusCode: 404}) {
 		t.Errorf("404: %v", err)
 	}
-	if err.Error() != "synapse: 404 M_NOT_FOUND: User not found" {
+	if err.Error() != "synapseadmin: 404 M_NOT_FOUND: User not found" {
 		t.Errorf("message = %q", err.Error())
 	}
 

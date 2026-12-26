@@ -1,4 +1,5 @@
 {
+  "room_id": "!aaa:example.org",
   "status": "complete",
   "shutdown_room": {
     "kicked_users": ["@alice:example.org"],

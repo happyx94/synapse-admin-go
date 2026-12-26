@@ -16,10 +16,11 @@ jobs:
       matrix:
         go: ["1.23", "stable"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
+          cache: false
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
@@ -28,20 +29,48 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
     env:
       SYNAPSE_IMAGE: matrixdotorg/synapse:v1.167.1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
+      - name: Start Postgres
+        if: matrix.db == 'postgres'
+        run: |
+          docker run -d --name pg --network host \
+            -e POSTGRES_USER=synapse -e POSTGRES_PASSWORD=synapse -e POSTGRES_DB=synapse \
+            -e POSTGRES_INITDB_ARGS="--encoding=UTF8 --lc-collate=C --lc-ctype=C" \
+            postgres:17
+          for i in $(seq 1 30); do
+            docker exec pg pg_isready -U synapse && break
+            sleep 2
+          done
       - name: Start Synapse
         run: |
           mkdir -p synapse-data
           docker run --rm -v "$PWD/synapse-data:/data" \
             -e SYNAPSE_SERVER_NAME=example.test -e SYNAPSE_REPORT_STATS=no \
             "$SYNAPSE_IMAGE" generate
-          docker run -d --name synapse -p 8008:8008 -v "$PWD/synapse-data:/data" "$SYNAPSE_IMAGE"
+          if [ "${{ matrix.db }}" = postgres ]; then
+            sudo python3 - <<'PY'
+          import re
+          p = "synapse-data/homeserver.yaml"
+          s = open(p).read()
+          db = ("database:\n  name: psycopg2\n  args:\n    user: synapse\n    password: synapse\n"
+                "    database: synapse\n    host: 127.0.0.1\n    port: 5432\n")
+          s = re.sub(r"database:\n(?:  .*\n)+", db, s, count=1)
+          open(p, "w").write(s)
+          PY
+            sudo grep -A7 '^database:' synapse-data/homeserver.yaml | grep -v password
+          fi
+          docker run -d --name synapse --network host -v "$PWD/synapse-data:/data" "$SYNAPSE_IMAGE"
           for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:8008/health && break
             sleep 2

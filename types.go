@@ -64,3 +64,29 @@ func (n Nullable[T]) put(m map[string]any, key string) {
 }
 
 func boolStr(b bool) string { return strconv.FormatBool(b) }
+
+// flexBool decodes a flag that Synapse may send as a JSON boolean or as 0/1
+// straight from the database (SQLite does this for some media columns).
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	switch string(data) {
+	case "true":
+		*b = true
+		return nil
+	case "false", "null":
+		*b = false
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err != nil {
+		return fmt.Errorf("synapseadmin: flag: %w", err)
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return fmt.Errorf("synapseadmin: flag: %w", err)
+	}
+	*b = f != 0
+	return nil
+}

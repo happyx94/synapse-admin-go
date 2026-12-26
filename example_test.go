@@ -34,7 +34,7 @@ func ExampleRoomsService_Delete() {
 		log.Fatal(err)
 	}
 
-	id, err := c.Rooms.Delete(ctx, "!spam:example.org", synapseadmin.DeleteRoomRequest{Block: true, Purge: true})
+	id, err := c.Rooms.Delete(ctx, "!spam:example.org", synapseadmin.DeleteRoomRequest{Block: true})
 	if err != nil {
 		log.Fatal(err)
 	}

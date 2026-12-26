@@ -22,7 +22,7 @@ const (
 	ErrCodeUnknown         = "M_UNKNOWN"
 	ErrCodeUnrecognized    = "M_UNRECOGNIZED"
 	ErrCodeUserInUse       = "M_USER_IN_USE"
-	ErrCodeInvalidUser     = "M_INVALID_USERNAME"
+	ErrCodeInvalidUsername = "M_INVALID_USERNAME"
 	ErrCodeBadJSON         = "M_BAD_JSON"
 	ErrCodeNotJSON         = "M_NOT_JSON"
 	ErrCodeUserDeactivated = "M_USER_DEACTIVATED"
@@ -44,13 +44,13 @@ type Error struct {
 func (e *Error) Error() string {
 	switch {
 	case e.ErrCode != "" && e.Message != "":
-		return fmt.Sprintf("synapse: %d %s: %s", e.StatusCode, e.ErrCode, e.Message)
+		return fmt.Sprintf("synapseadmin: %d %s: %s", e.StatusCode, e.ErrCode, e.Message)
 	case e.ErrCode != "":
-		return fmt.Sprintf("synapse: %d %s", e.StatusCode, e.ErrCode)
+		return fmt.Sprintf("synapseadmin: %d %s", e.StatusCode, e.ErrCode)
 	case e.Body != "":
-		return fmt.Sprintf("synapse: %d: %s", e.StatusCode, e.Body)
+		return fmt.Sprintf("synapseadmin: %d: %s", e.StatusCode, e.Body)
 	default:
-		return fmt.Sprintf("synapse: %d %s", e.StatusCode, http.StatusText(e.StatusCode))
+		return fmt.Sprintf("synapseadmin: %d %s", e.StatusCode, http.StatusText(e.StatusCode))
 	}
 }
 

@@ -246,7 +246,7 @@ func TestIntegration(t *testing.T) {
 		if err := c.Media.Unquarantine(ctx, srv, mid); err != nil {
 			t.Fatal(err)
 		}
-		ml, err := c.Users.Media(ctx, who.UserID, &ListMediaOptions{Limit: 10})
+		ml, err := c.Users.Media(ctx, who.UserID, &ListUserMediaOptions{Limit: 10})
 		if err != nil || ml.Total < 1 {
 			t.Fatalf("user media: %+v %v", ml, err)
 		}
@@ -265,7 +265,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		delID, err := c.Rooms.Delete(ctx, cr.RoomID, DeleteRoomRequest{Purge: true})
+		delID, err := c.Rooms.Delete(ctx, cr.RoomID, DeleteRoomRequest{})
 		if err != nil || delID == "" {
 			t.Fatalf("delete room: %q %v", delID, err)
 		}

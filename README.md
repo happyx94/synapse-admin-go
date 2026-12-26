@@ -20,7 +20,7 @@ errcode. It has no dependencies outside the standard library.
 go get github.com/happyx94/synapse-admin-go
 ```
 
-Needs Go 1.23 or newer (iterators). Tested in CI against Synapse 1.167.
+Needs Go 1.23 or newer (iterators). CI runs the integration suite against Synapse 1.167 on SQLite and Postgres.
 
 ## Usage
 
@@ -42,16 +42,22 @@ for u, err := range c.Users.All(ctx, nil) {
 pw := "correct horse battery staple"
 _, created, err := c.Users.Put(ctx, "@alice:example.org", synapseadmin.UserUpdate{Password: &pw})
 
-// Shut down a room and wait for the purge.
-id, err := c.Rooms.Delete(ctx, "!abc:example.org", synapseadmin.DeleteRoomRequest{Block: true, Purge: true})
-st, err := c.Rooms.DeleteStatus(ctx, id)
+// Shut down and purge a room, then poll until it's done.
+id, err := c.Rooms.Delete(ctx, "!abc:example.org", synapseadmin.DeleteRoomRequest{Block: true})
+for {
+	st, err := c.Rooms.DeleteStatus(ctx, id)
+	if err != nil || st.Done() {
+		break
+	}
+	time.Sleep(2 * time.Second)
+}
 
 // Quarantine an upload by its mxc URI.
 server, mediaID, err := synapseadmin.ParseMXC("mxc://example.org/abcdefgh")
 err = c.Media.Quarantine(ctx, server, mediaID)
 ```
 
-The token must belong to a server admin. Get one by logging in as an admin user, or from Element under
+The token must belong to a server admin. `New` uses `http.DefaultClient`, which has no timeout; pass `synapseadmin.WithHTTPClient` or use contexts with deadlines. Get one by logging in as an admin user, or from Element under
 Settings > Help & About.
 
 ### Errors
@@ -94,13 +100,13 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob |
-| Server | Version, SendNotice |
+| Server | Version, SendNotice, SendNoticeContent |
 
 Missing something you use? Open an issue or a PR.
 
 ## Tests
 
-Unit tests replay recorded responses through a fake transport, no network needed:
+Unit tests run canned responses through a fake transport, no network needed:
 
 ```sh
 go test ./...

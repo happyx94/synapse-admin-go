@@ -47,7 +47,7 @@ type RoomList struct {
 	Rooms      []Room    `json:"rooms"`
 	Offset     int       `json:"offset"`
 	TotalRooms int       `json:"total_rooms"`
-	NextToken  PageToken `json:"next_token"`
+	NextBatch  PageToken `json:"next_batch"`
 	PrevBatch  PageToken `json:"prev_batch"`
 }
 
@@ -123,10 +123,10 @@ func (s *RoomsService) All(ctx context.Context, opts *ListRoomsOptions) iter.Seq
 					return
 				}
 			}
-			if page.NextToken == "" || page.NextToken == o.From || len(page.Rooms) == 0 {
+			if page.NextBatch == "" || page.NextBatch == o.From || len(page.Rooms) == 0 {
 				return
 			}
-			o.From = page.NextToken
+			o.From = page.NextBatch
 		}
 	}
 }
@@ -214,10 +214,10 @@ type DeleteRoomRequest struct {
 	Message       string `json:"message,omitempty"`
 	// Block prevents future joins to the room.
 	Block bool `json:"block"`
-	// Purge removes the room from the database. Synapse defaults it to true,
-	// so the field is always sent; set it explicitly.
-	Purge      bool `json:"purge"`
-	ForcePurge bool `json:"force_purge,omitempty"`
+	// Purge removes the room from the database. Nil leaves it to Synapse,
+	// which purges by default; point it at false to keep the history.
+	Purge      *bool `json:"purge,omitempty"`
+	ForcePurge bool  `json:"force_purge,omitempty"`
 }
 
 // Delete starts an asynchronous room shutdown and returns its delete ID.
@@ -240,15 +240,16 @@ type ShutdownResult struct {
 
 // Delete status values.
 const (
-	DeleteStatusShuttingDown = "shutting_down"
-	DeleteStatusPurging      = "purging"
-	DeleteStatusComplete     = "complete"
-	DeleteStatusFailed       = "failed"
+	DeleteStatusScheduled = "scheduled"
+	DeleteStatusActive    = "active"
+	DeleteStatusComplete  = "complete"
+	DeleteStatusFailed    = "failed"
 )
 
 // DeleteStatus is the state of one room deletion.
 type DeleteStatus struct {
 	DeleteID     string         `json:"delete_id"`
+	RoomID       string         `json:"room_id"`
 	Status       string         `json:"status"`
 	Error        string         `json:"error"`
 	ShutdownRoom ShutdownResult `json:"shutdown_room"`
@@ -302,11 +303,18 @@ func (s *RoomsService) PurgeHistory(ctx context.Context, roomID string, req Purg
 	return r.PurgeID, err
 }
 
-// PurgeHistoryStatus returns "active", "complete" or "failed".
-func (s *RoomsService) PurgeHistoryStatus(ctx context.Context, purgeID string) (string, error) {
-	var r struct {
-		Status string `json:"status"`
+// PurgeStatus is the state of a history purge. Status is "active",
+// "complete" or "failed"; Error is set when it failed.
+type PurgeStatus struct {
+	Status string `json:"status"`
+	Error  string `json:"error"`
+}
+
+// PurgeHistoryStatus returns the state of a purge started by PurgeHistory.
+func (s *RoomsService) PurgeHistoryStatus(ctx context.Context, purgeID string) (*PurgeStatus, error) {
+	var r PurgeStatus
+	if err := s.c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/purge_history_status/"+seg(purgeID), nil, nil, &r); err != nil {
+		return nil, err
 	}
-	err := s.c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/purge_history_status/"+seg(purgeID), nil, nil, &r)
-	return r.Status, err
+	return &r, nil
 }

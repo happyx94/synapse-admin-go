@@ -2,6 +2,7 @@ package synapseadmin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -27,6 +28,23 @@ type MediaInfo struct {
 	Authenticated      bool   `json:"authenticated"`
 	SafeFromQuarantine bool   `json:"safe_from_quarantine"`
 	SHA256             string `json:"sha256"`
+}
+
+// UnmarshalJSON accepts flags sent as booleans or as 0/1.
+func (m *MediaInfo) UnmarshalJSON(b []byte) error {
+	type plain MediaInfo
+	var v struct {
+		plain
+		Authenticated      flexBool `json:"authenticated"`
+		SafeFromQuarantine flexBool `json:"safe_from_quarantine"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*m = MediaInfo(v.plain)
+	m.Authenticated = bool(v.Authenticated)
+	m.SafeFromQuarantine = bool(v.SafeFromQuarantine)
+	return nil
 }
 
 // DeletedMedia lists media IDs removed by a delete call.
