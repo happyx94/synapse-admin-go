@@ -1,0 +1,119 @@
+# synapse-admin-go
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/happyx94/synapse-admin-go.svg)](https://pkg.go.dev/github.com/happyx94/synapse-admin-go)
+[![CI](https://github.com/happyx94/synapse-admin-go/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/synapse-admin-go/actions/workflows/ci.yml)
+
+Go client for the [Synapse](https://github.com/element-hq/synapse) admin API (`/_synapse/admin`): users, rooms,
+media, registration tokens and background updates.
+
+synapse-admin-go by Lu Labs, maintained by [@happyx94](https://github.com/happyx94). Not affiliated with or endorsed
+by Element or the Matrix.org Foundation.
+
+A lot of Go code around Matrix (bridges, cleanup jobs, SSO provisioning, moderation bots) talks to the Synapse admin
+API with hand written structs and string-built URLs. This package is that code written once: typed requests and
+responses, path escaping for user IDs and room aliases, pagination as Go iterators, and errors you can check by Matrix
+errcode. It has no dependencies outside the standard library.
+
+## Install
+
+```sh
+go get github.com/happyx94/synapse-admin-go
+```
+
+Needs Go 1.23 or newer (iterators). Tested in CI against Synapse 1.167.
+
+## Usage
+
+```go
+c, err := synapseadmin.New("https://matrix.example.org", adminToken)
+if err != nil {
+	log.Fatal(err)
+}
+
+// All local users, paging handled for you.
+for u, err := range c.Users.All(ctx, nil) {
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(u.Name, u.Admin, u.Deactivated)
+}
+
+// Create or update an account. created is true on 201.
+pw := "correct horse battery staple"
+_, created, err := c.Users.Put(ctx, "@alice:example.org", synapseadmin.UserUpdate{Password: &pw})
+
+// Shut down a room and wait for the purge.
+id, err := c.Rooms.Delete(ctx, "!abc:example.org", synapseadmin.DeleteRoomRequest{Block: true, Purge: true})
+st, err := c.Rooms.DeleteStatus(ctx, id)
+
+// Quarantine an upload by its mxc URI.
+server, mediaID, err := synapseadmin.ParseMXC("mxc://example.org/abcdefgh")
+err = c.Media.Quarantine(ctx, server, mediaID)
+```
+
+The token must belong to a server admin. Get one by logging in as an admin user, or from Element under
+Settings > Help & About.
+
+### Errors
+
+Failed calls return `*synapseadmin.Error` with the HTTP status, the Matrix `errcode`, the message and, for rate
+limits, how long to wait:
+
+```go
+_, err := c.Users.Get(ctx, "@bob:example.org")
+switch {
+case synapseadmin.IsNotFound(err):
+	// no such user
+case synapseadmin.IsForbidden(err):
+	// token is not an admin
+case synapseadmin.HasErrCode(err, synapseadmin.ErrCodeUnknownToken):
+	// token expired or was logged out
+}
+```
+
+### Partial updates
+
+Update requests send only the fields you set. Where Synapse treats `null` differently from a missing field (a
+registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `synapseadmin.Null[T]()`.
+
+### Anything not wrapped yet
+
+```go
+var out struct {
+	Reports []json.RawMessage `json:"event_reports"`
+}
+err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &out)
+```
+
+## Coverage
+
+| Area | Calls |
+|---|---|
+| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia |
+| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, MakeRoomAdmin, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
+| Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
+| Registration tokens | List, Get, Create, Update, Delete |
+| Background updates | Status, Enabled, SetEnabled, StartJob |
+| Server | Version, SendNotice |
+
+Missing something you use? Open an issue or a PR.
+
+## Tests
+
+Unit tests replay recorded responses through a fake transport, no network needed:
+
+```sh
+go test ./...
+```
+
+The integration suite runs against a real Synapse. CI starts one in Docker; to run it yourself:
+
+```sh
+SYNAPSE_URL=http://127.0.0.1:8008 SYNAPSE_ADMIN_TOKEN=... go test -tags integration ./...
+```
+
+It creates and deletes test users, rooms and media, so point it at a throwaway server.
+
+## License
+
+Apache-2.0
