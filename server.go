@@ -83,10 +83,38 @@ func (s *BackgroundUpdatesService) SetEnabled(ctx context.Context, enabled bool)
 const (
 	JobPopulateStatsProcessRooms = "populate_stats_process_rooms"
 	JobRegenerateDirectory       = "regenerate_directory"
+	// JobEventResign re-signs locally sent events with the current signing
+	// key. Use StartEventResign to pass its options. Synapse 1.159 or newer.
+	JobEventResign = "event_resign"
 )
 
+// EventResignOptions narrows which events an event_resign job re-signs.
+// The zero value re-signs every locally sent event.
+type EventResignOptions struct {
+	// OldKey limits the job to events whose signature verifies against this
+	// key, in the form "ed25519:key_id base64_public_key".
+	OldKey string
+	// BeforeTS limits the job to events whose received_ts is before this
+	// time, in milliseconds since the epoch. 0 means no limit.
+	BeforeTS int64
+}
+
 // StartJob schedules a background job such as JobRegenerateDirectory.
+// Synapse answers 400 if the same job is already queued.
 func (s *BackgroundUpdatesService) StartJob(ctx context.Context, jobName string) error {
 	return s.c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/background_updates/start_job", nil,
 		map[string]any{"job_name": jobName}, nil)
+}
+
+// StartEventResign schedules an event_resign job, typically after rotating
+// the server's signing key. It needs Synapse 1.159 or newer.
+func (s *BackgroundUpdatesService) StartEventResign(ctx context.Context, opts EventResignOptions) error {
+	body := map[string]any{"job_name": JobEventResign}
+	if opts.OldKey != "" {
+		body["old_key"] = opts.OldKey
+	}
+	if opts.BeforeTS > 0 {
+		body["before_ts"] = opts.BeforeTS
+	}
+	return s.c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/background_updates/start_job", nil, body, nil)
 }

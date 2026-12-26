@@ -4,11 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+// now is swapped out in tests.
+var now = time.Now
 
 // Common Matrix error codes returned by the admin API.
 const (
@@ -34,8 +39,8 @@ type Error struct {
 	StatusCode int
 	ErrCode    string
 	Message    string
-	// RetryAfter is set for rate limited responses, from retry_after_ms or
-	// the Retry-After header.
+	// RetryAfter is how long the server asked us to wait, from retry_after_ms
+	// or a Retry-After header (seconds or an HTTP date). Zero when not given.
 	RetryAfter time.Duration
 	// Body holds the start of a response body that was not a Matrix error.
 	Body string
@@ -103,22 +108,51 @@ func newError(resp *http.Response, body []byte) *Error {
 	if json.Unmarshal(body, &m) == nil && m.ErrCode != "" {
 		e.ErrCode = m.ErrCode
 		e.Message = m.Error
-		if m.RetryAfterMs > 0 {
+		if m.RetryAfterMs > 0 && m.RetryAfterMs <= int64(math.MaxInt64/time.Millisecond) {
 			e.RetryAfter = time.Duration(m.RetryAfterMs) * time.Millisecond
 		}
 	} else {
-		s := strings.TrimSpace(string(body))
+		s := strings.ToValidUTF8(strings.TrimSpace(string(body)), "\uFFFD")
 		if len(s) > 200 {
-			s = s[:200] + "..."
+			s = truncateUTF8(s, 200) + "..."
 		}
 		e.Body = s
 	}
 	if e.RetryAfter == 0 {
-		if v := resp.Header.Get("Retry-After"); v != "" {
-			if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-				e.RetryAfter = time.Duration(secs) * time.Second
-			}
-		}
+		e.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 	}
 	return e
+}
+
+// parseRetryAfter reads a Retry-After value, either delay seconds or an
+// HTTP date. It returns 0 when the value is missing, invalid or in the past.
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs <= 0 || secs > int64(math.MaxInt64/time.Second) {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := t.Sub(now()); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	// Back up at most to the start of one character.
+	for i := 0; i < utf8.UTFMax-1 && n > 0 && !utf8.RuneStart(s[n]); i++ {
+		n--
+	}
+	return s[:n]
 }

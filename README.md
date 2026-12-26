@@ -57,13 +57,17 @@ server, mediaID, err := synapseadmin.ParseMXC("mxc://example.org/abcdefgh")
 err = c.Media.Quarantine(ctx, server, mediaID)
 ```
 
-The token must belong to a server admin. `New` uses `http.DefaultClient`, which has no timeout; pass `synapseadmin.WithHTTPClient` or use contexts with deadlines. Get one by logging in as an admin user, or from Element under
-Settings > Help & About.
+The token must belong to a server admin. Get one by logging in as an admin user, or from Element under Settings > Help &
+About. `New` uses `http.DefaultClient`, which has no timeout; pass `synapseadmin.WithHTTPClient` or use contexts with
+deadlines.
+
+Responses over 32 MiB fail with `synapseadmin.ErrResponseTooLarge` rather than being cut off. Raise the limit with
+`synapseadmin.WithMaxResponseBytes` if you list huge rooms.
 
 ### Errors
 
 Failed calls return `*synapseadmin.Error` with the HTTP status, the Matrix `errcode`, the message and, for rate
-limits, how long to wait:
+limits, how long to wait (from `retry_after_ms` or a `Retry-After` header in seconds or as a date):
 
 ```go
 _, err := c.Users.Get(ctx, "@bob:example.org")
@@ -99,7 +103,7 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, MakeRoomAdmin, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
-| Background updates | Status, Enabled, SetEnabled, StartJob |
+| Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.159+) |
 | Server | Version, SendNotice, SendNoticeContent |
 
 Missing something you use? Open an issue or a PR.

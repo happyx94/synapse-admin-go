@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -187,6 +188,13 @@ func TestIntegration(t *testing.T) {
 		}
 		if on, err := c.BackgroundUpdates.Enabled(ctx); err != nil || on != st.Enabled {
 			t.Fatalf("enabled = %v %v, status says %v", on, err, st.Enabled)
+		}
+		// A cutoff in 1970 matches no events. On a reused server the job may
+		// still be queued from an earlier run, which Synapse answers with 400.
+		err = c.BackgroundUpdates.StartEventResign(ctx, EventResignOptions{BeforeTS: 1})
+		var e *Error
+		if err != nil && !(errors.As(err, &e) && e.StatusCode == 400 && strings.Contains(e.Message, "already in queue")) {
+			t.Fatalf("event_resign: %v", err)
 		}
 	})
 
