@@ -1,0 +1,25 @@
+{
+  "name": "@alice:example.org",
+  "displayname": "Alice",
+  "threepids": [
+    {"medium": "email", "address": "alice@example.org", "added_at": 1586458409743, "validated_at": 1586458409743}
+  ],
+  "avatar_url": null,
+  "is_guest": false,
+  "admin": false,
+  "deactivated": false,
+  "erased": false,
+  "shadow_banned": false,
+  "creation_ts": 1560432506,
+  "last_seen_ts": 1732919539393,
+  "appservice_id": null,
+  "consent_server_notice_sent": null,
+  "consent_version": null,
+  "consent_ts": null,
+  "external_ids": [
+    {"auth_provider": "oidc-example", "external_id": "12345"}
+  ],
+  "user_type": null,
+  "locked": false,
+  "suspended": false
+}

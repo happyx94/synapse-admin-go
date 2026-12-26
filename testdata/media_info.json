@@ -1,0 +1,18 @@
+{
+  "media_info": {
+    "media_origin": "example.org",
+    "user_id": "@alice:example.org",
+    "media_id": "abcdefghijklmnop",
+    "media_type": "image/png",
+    "media_length": 67,
+    "upload_name": "test.png",
+    "created_ts": 300,
+    "filesystem_id": "abcdefghijklmnop",
+    "url_cache": null,
+    "last_access_ts": 400,
+    "quarantined_by": null,
+    "authenticated": true,
+    "safe_from_quarantine": null,
+    "sha256": "ebf4f635a17d10d6eb46ba680b70142419aa3220f228001a036d311a22ee9d2a"
+  }
+}

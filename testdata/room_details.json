@@ -1,0 +1,23 @@
+{
+  "room_id": "!aaa:example.org",
+  "name": "General",
+  "avatar": "mxc://example.org/AQDaVFlbkQoErdOgqWRgiGSV",
+  "topic": "Anything goes",
+  "canonical_alias": "#general:example.org",
+  "joined_members": 12,
+  "joined_local_members": 10,
+  "joined_local_devices": 14,
+  "version": "10",
+  "creator": "@alice:example.org",
+  "encryption": null,
+  "federatable": true,
+  "public": true,
+  "join_rules": "public",
+  "guest_access": null,
+  "history_visibility": "shared",
+  "state_events": 40,
+  "room_type": null,
+  "forgotten": false,
+  "tombstoned": false,
+  "replacement_room": null
+}

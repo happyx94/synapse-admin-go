@@ -1,0 +1,8 @@
+{
+  "users": [
+    {"name": "@alice:example.org", "is_guest": false, "admin": false, "user_type": null, "deactivated": false, "erased": false, "shadow_banned": false, "displayname": "Alice", "avatar_url": null, "creation_ts": 1560432668000, "locked": false},
+    {"name": "@bob:example.org", "is_guest": false, "admin": true, "user_type": "bot", "deactivated": false, "erased": false, "shadow_banned": false, "displayname": "Bob", "avatar_url": "mxc://example.org/abc", "creation_ts": 1561550621000, "locked": false}
+  ],
+  "next_token": "2",
+  "total": 3
+}

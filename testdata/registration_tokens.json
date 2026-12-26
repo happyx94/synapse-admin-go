@@ -1,0 +1,6 @@
+{
+  "registration_tokens": [
+    {"token": "abcd", "uses_allowed": 3, "pending": 0, "completed": 1, "expiry_time": null},
+    {"token": "wxyz", "uses_allowed": null, "pending": 0, "completed": 9, "expiry_time": 1625394937000}
+  ]
+}

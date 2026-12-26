@@ -1,0 +1,8 @@
+{
+  "rooms": [
+    {"room_id": "!aaa:example.org", "name": "General", "canonical_alias": "#general:example.org", "joined_members": 12, "joined_local_members": 10, "version": "10", "creator": "@alice:example.org", "encryption": null, "federatable": true, "public": true, "join_rules": "public", "guest_access": null, "history_visibility": "shared", "state_events": 40, "room_type": null}
+  ],
+  "offset": 0,
+  "total_rooms": 2,
+  "next_token": 1
+}

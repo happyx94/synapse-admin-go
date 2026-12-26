@@ -1,0 +1,6 @@
+{
+  "users": [
+    {"name": "@carol:example.org", "is_guest": false, "admin": false, "user_type": null, "deactivated": false, "erased": false, "shadow_banned": false, "displayname": null, "avatar_url": null, "creation_ts": 1561550622000, "locked": false}
+  ],
+  "total": 3
+}

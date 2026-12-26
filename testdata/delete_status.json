@@ -1,0 +1,9 @@
+{
+  "status": "complete",
+  "shutdown_room": {
+    "kicked_users": ["@alice:example.org"],
+    "failed_to_kick_users": [],
+    "local_aliases": ["#general:example.org"],
+    "new_room_id": "!new:example.org"
+  }
+}

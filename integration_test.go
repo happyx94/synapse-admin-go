@@ -1,0 +1,284 @@
+//go:build integration
+
+package synapseadmin
+
+// Integration tests run against a real Synapse. CI starts one in Docker; see
+// .github/workflows/ci.yml. Locally:
+//
+//	SYNAPSE_URL=http://127.0.0.1:8008 SYNAPSE_ADMIN_TOKEN=... go test -tags integration ./...
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func integrationClient(t *testing.T) (*Client, string, string) {
+	t.Helper()
+	base, tok := os.Getenv("SYNAPSE_URL"), os.Getenv("SYNAPSE_ADMIN_TOKEN")
+	if base == "" || tok == "" {
+		t.Skip("SYNAPSE_URL and SYNAPSE_ADMIN_TOKEN not set")
+	}
+	c, err := New(base, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, base, tok
+}
+
+// clientAPI calls the Matrix client-server API, for setup the admin API can't do.
+func clientAPI(t *testing.T, base, tok, method, path, contentType string, body []byte, out any) {
+	t.Helper()
+	req, err := http.NewRequest(method, strings.TrimRight(base, "/")+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		var b bytes.Buffer
+		b.ReadFrom(resp.Body)
+		t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b.String())
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func eventually(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !f() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func TestIntegration(t *testing.T) {
+	c, base, tok := integrationClient(t)
+	ctx := context.Background()
+
+	v, err := c.Server.Version(ctx)
+	if err != nil || v == "" {
+		t.Fatalf("version = %q, %v", v, err)
+	}
+	t.Logf("synapse %s", v)
+
+	// Find our own user ID through whoami.
+	var who struct {
+		UserID string `json:"user_id"`
+	}
+	clientAPI(t, base, tok, "GET", "/_matrix/client/v3/account/whoami", "application/json", nil, &who)
+	server := who.UserID[strings.Index(who.UserID, ":")+1:]
+	if ok, err := c.Users.IsAdmin(ctx, who.UserID); !ok || err != nil {
+		t.Fatalf("IsAdmin(self) = %v, %v", ok, err)
+	}
+
+	t.Run("users", func(t *testing.T) {
+		uid := fmt.Sprintf("@it%d:%s", time.Now().UnixNano(), server)
+		local := strings.TrimPrefix(uid[:strings.Index(uid, ":")], "@")
+		if ok, err := c.Users.UsernameAvailable(ctx, local); !ok || err != nil {
+			t.Fatalf("available before create = %v, %v", ok, err)
+		}
+		pw, name := "it-"+local, "Test User"
+		u, created, err := c.Users.Put(ctx, uid, UserUpdate{Password: &pw, DisplayName: &name, UserType: Value("bot")})
+		if err != nil || !created || u.Name != uid {
+			t.Fatalf("create: %+v %v %v", u, created, err)
+		}
+		if ok, err := c.Users.UsernameAvailable(ctx, local); ok || err != nil {
+			t.Fatalf("available after create = %v, %v", ok, err)
+		}
+		_, created, err = c.Users.Put(ctx, uid, UserUpdate{UserType: Null[string]()})
+		if err != nil || created {
+			t.Fatalf("modify: %v %v", created, err)
+		}
+		got, err := c.Users.Get(ctx, uid)
+		if err != nil || got.DisplayName != name || got.UserType != "" {
+			t.Fatalf("get: %+v %v", got, err)
+		}
+		found := false
+		for u, err := range c.Users.All(ctx, &ListUsersOptions{Limit: 1}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.Name == uid {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s not listed", uid)
+		}
+		if err := c.Users.SetAdmin(ctx, uid, true); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := c.Users.IsAdmin(ctx, uid); !ok {
+			t.Error("SetAdmin(true) did not stick")
+		}
+		if err := c.Users.SetAdmin(ctx, uid, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Users.SetShadowBan(ctx, uid, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Users.SetShadowBan(ctx, uid, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Users.ResetPassword(ctx, uid, pw+"2", true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Users.Devices(ctx, uid); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Users.Deactivate(ctx, uid, false); err != nil {
+			t.Fatal(err)
+		}
+		got, err = c.Users.Get(ctx, uid)
+		if err != nil || !got.Deactivated {
+			t.Fatalf("after deactivate: %+v %v", got, err)
+		}
+		if _, err := c.Users.Get(ctx, "@nobody-here:"+server); !IsNotFound(err) {
+			t.Errorf("missing user err = %v", err)
+		}
+	})
+
+	t.Run("registration tokens", func(t *testing.T) {
+		three := 3
+		rt, err := c.RegistrationTokens.Create(ctx, NewRegistrationToken{UsesAllowed: &three, Length: 20})
+		if err != nil || len(rt.Token) != 20 || rt.UsesAllowed == nil || *rt.UsesAllowed != 3 {
+			t.Fatalf("create: %+v %v", rt, err)
+		}
+		rt2, err := c.RegistrationTokens.Update(ctx, rt.Token, RegistrationTokenUpdate{UsesAllowed: Null[int](), ExpiryTime: Value(time.Now().Add(time.Hour).UnixMilli())})
+		if err != nil || rt2.UsesAllowed != nil || rt2.ExpiryTime == nil {
+			t.Fatalf("update: %+v %v", rt2, err)
+		}
+		valid := true
+		list, err := c.RegistrationTokens.List(ctx, &valid)
+		if err != nil || !slices.ContainsFunc(list, func(x RegistrationToken) bool { return x.Token == rt.Token }) {
+			t.Fatalf("list: %v %v", list, err)
+		}
+		if err := c.RegistrationTokens.Delete(ctx, rt.Token); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.RegistrationTokens.Get(ctx, rt.Token); !IsNotFound(err) {
+			t.Errorf("get after delete err = %v", err)
+		}
+	})
+
+	t.Run("background updates", func(t *testing.T) {
+		st, err := c.BackgroundUpdates.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on, err := c.BackgroundUpdates.Enabled(ctx); err != nil || on != st.Enabled {
+			t.Fatalf("enabled = %v %v, status says %v", on, err, st.Enabled)
+		}
+	})
+
+	t.Run("rooms and media", func(t *testing.T) {
+		alias := fmt.Sprintf("it%d", time.Now().UnixNano())
+		var cr struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"name":"Integration","room_alias_name":"`+alias+`","preset":"public_chat"}`), &cr)
+
+		var up struct {
+			ContentURI string `json:"content_uri"`
+		}
+		clientAPI(t, base, tok, "POST", "/_matrix/media/v3/upload?filename=it.txt", "text/plain", []byte("hello"), &up)
+		msg, _ := json.Marshal(map[string]any{"msgtype": "m.file", "body": "it.txt", "url": up.ContentURI})
+		clientAPI(t, base, tok, "PUT", "/_matrix/client/v3/rooms/"+cr.RoomID+"/send/m.room.message/txn"+alias, "application/json", msg, nil)
+
+		eventually(t, "room in list", func() bool {
+			l, err := c.Rooms.List(ctx, &ListRoomsOptions{SearchTerm: alias})
+			return err == nil && len(l.Rooms) == 1 && l.Rooms[0].RoomID == cr.RoomID
+		})
+		d, err := c.Rooms.Get(ctx, cr.RoomID)
+		if err != nil || d.Name != "Integration" || !strings.HasPrefix(d.CanonicalAlias, "#"+alias) {
+			t.Fatalf("details: %+v %v", d, err)
+		}
+		members, err := c.Rooms.Members(ctx, cr.RoomID)
+		if err != nil || !slices.Contains(members, who.UserID) {
+			t.Fatalf("members: %v %v", members, err)
+		}
+		if st, err := c.Rooms.State(ctx, cr.RoomID); err != nil || len(st) == 0 {
+			t.Fatalf("state: %d %v", len(st), err)
+		}
+		// Join by alias exercises '#' escaping.
+		if id, err := c.Rooms.JoinUser(ctx, d.CanonicalAlias, who.UserID); err != nil || id != cr.RoomID {
+			t.Fatalf("join by alias: %q %v", id, err)
+		}
+
+		srv, mid, err := ParseMXC(up.ContentURI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := c.Media.Info(ctx, srv, mid)
+		if err != nil || info.MediaLength != 5 {
+			t.Fatalf("media info: %+v %v", info, err)
+		}
+		rm, err := c.Media.InRoom(ctx, cr.RoomID)
+		if err != nil || !slices.Contains(rm.Local, up.ContentURI) {
+			t.Fatalf("room media: %+v %v", rm, err)
+		}
+		if err := c.Media.Quarantine(ctx, srv, mid); err != nil {
+			t.Fatal(err)
+		}
+		if info, _ := c.Media.Info(ctx, srv, mid); info == nil || info.QuarantinedBy == "" {
+			t.Errorf("not quarantined: %+v", info)
+		}
+		if err := c.Media.Unquarantine(ctx, srv, mid); err != nil {
+			t.Fatal(err)
+		}
+		ml, err := c.Users.Media(ctx, who.UserID, &ListMediaOptions{Limit: 10})
+		if err != nil || ml.Total < 1 {
+			t.Fatalf("user media: %+v %v", ml, err)
+		}
+		del, err := c.Media.Delete(ctx, srv, mid)
+		if err != nil || del.Total != 1 {
+			t.Fatalf("delete media: %+v %v", del, err)
+		}
+
+		if err := c.Rooms.SetBlocked(ctx, cr.RoomID, true); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := c.Rooms.BlockStatus(ctx, cr.RoomID); err != nil || !b.Block {
+			t.Fatalf("block status: %+v %v", b, err)
+		}
+		if err := c.Rooms.SetBlocked(ctx, cr.RoomID, false); err != nil {
+			t.Fatal(err)
+		}
+
+		delID, err := c.Rooms.Delete(ctx, cr.RoomID, DeleteRoomRequest{Purge: true})
+		if err != nil || delID == "" {
+			t.Fatalf("delete room: %q %v", delID, err)
+		}
+		var st *DeleteStatus
+		eventually(t, "room deletion", func() bool {
+			st, err = c.Rooms.DeleteStatus(ctx, delID)
+			return err == nil && st.Done()
+		})
+		if st.Status != DeleteStatusComplete || !slices.Contains(st.ShutdownRoom.KickedUsers, who.UserID) {
+			t.Errorf("delete status: %+v", st)
+		}
+		if _, err := c.Rooms.Get(ctx, cr.RoomID); !IsNotFound(err) {
+			t.Errorf("room still there: %v", err)
+		}
+	})
+}

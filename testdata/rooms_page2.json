@@ -1,0 +1,8 @@
+{
+  "rooms": [
+    {"room_id": "!bbb:example.org", "name": "Ops", "canonical_alias": null, "joined_members": 2, "joined_local_members": 2, "version": "10", "creator": "@bob:example.org", "encryption": "m.megolm.v1.aes-sha2", "federatable": false, "public": false, "join_rules": "invite", "guest_access": "forbidden", "history_visibility": "joined", "state_events": 9, "room_type": "m.space"}
+  ],
+  "offset": 1,
+  "prev_batch": 0,
+  "total_rooms": 2
+}

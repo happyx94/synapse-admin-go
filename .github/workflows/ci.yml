@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ["1.23", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go vet -tags integration ./...
+      - run: go test -race -count=1 ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      SYNAPSE_IMAGE: matrixdotorg/synapse:v1.167.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Start Synapse
+        run: |
+          mkdir -p synapse-data
+          docker run --rm -v "$PWD/synapse-data:/data" \
+            -e SYNAPSE_SERVER_NAME=example.test -e SYNAPSE_REPORT_STATS=no \
+            "$SYNAPSE_IMAGE" generate
+          docker run -d --name synapse -p 8008:8008 -v "$PWD/synapse-data:/data" "$SYNAPSE_IMAGE"
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8008/health && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8008/health
+      - name: Create admin and log in
+        run: |
+          PW="$(openssl rand -hex 16)"
+          echo "::add-mask::$PW"
+          docker exec synapse register_new_matrix_user -c /data/homeserver.yaml \
+            -u admin -p "$PW" -a http://localhost:8008
+          TOKEN="$(curl -fsS -X POST http://127.0.0.1:8008/_matrix/client/v3/login \
+            -H 'Content-Type: application/json' \
+            -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"admin\"},\"password\":\"$PW\"}" \
+            | jq -r .access_token)"
+          test -n "$TOKEN" && test "$TOKEN" != null
+          echo "::add-mask::$TOKEN"
+          echo "SYNAPSE_ADMIN_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+      - name: Integration tests
+        env:
+          SYNAPSE_URL: http://127.0.0.1:8008
+        run: go test -tags integration -count=1 -v -run TestIntegration ./...
+      - name: Synapse logs
+        if: failure()
+        run: docker logs synapse 2>&1 | tail -200
