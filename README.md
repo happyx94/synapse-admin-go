@@ -90,9 +90,9 @@ registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `
 
 ```go
 var out struct {
-	Reports []json.RawMessage `json:"event_reports"`
+	Rooms []json.RawMessage `json:"rooms"`
 }
-err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &out)
+err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/federation/destinations/matrix.org/rooms", nil, nil, &out)
 ```
 
 ## Coverage
@@ -104,6 +104,8 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
+| Event reports | List/All, Get (with the reported event), Delete |
+| User reports | List/All, Get, Delete (Synapse 1.152+) |
 | Server | Version, RoomVersions, SendNotice, SendNoticeContent |
 | Client | WhoAmI |
 

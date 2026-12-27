@@ -37,6 +37,8 @@ type Client struct {
 	RegistrationTokens *RegistrationTokensService
 	BackgroundUpdates  *BackgroundUpdatesService
 	Server             *ServerService
+	EventReports       *EventReportsService
+	UserReports        *UserReportsService
 }
 
 // Option configures a Client.
@@ -105,6 +107,8 @@ func New(baseURL, accessToken string, opts ...Option) (*Client, error) {
 	c.RegistrationTokens = &RegistrationTokensService{c}
 	c.BackgroundUpdates = &BackgroundUpdatesService{c}
 	c.Server = &ServerService{c}
+	c.EventReports = &EventReportsService{c}
+	c.UserReports = &UserReportsService{c}
 	return c, nil
 }
 

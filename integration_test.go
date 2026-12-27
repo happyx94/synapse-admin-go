@@ -445,4 +445,89 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("room still there: %v", err)
 		}
 	})
+
+	t.Run("reports", func(t *testing.T) {
+		// bad sends a message in a public room; the admin reports the message and bad.
+		bad := fmt.Sprintf("@rep%d:%s", time.Now().UnixNano(), server)
+		if _, _, err := c.Users.Put(ctx, bad, UserUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), bad, true) })
+		var login struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(bad)+"/login", nil, map[string]any{}, &login); err != nil {
+			t.Fatal(err)
+		}
+		var cr struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"name":"Reported","preset":"public_chat"}`), &cr)
+		t.Cleanup(func() { c.Rooms.Delete(context.Background(), cr.RoomID, DeleteRoomRequest{}) })
+		clientAPI(t, base, login.AccessToken, "POST", "/_matrix/client/v3/join/"+url.PathEscape(cr.RoomID), "application/json", []byte(`{}`), nil)
+		var sent struct {
+			EventID string `json:"event_id"`
+		}
+		clientAPI(t, base, login.AccessToken, "PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/send/m.room.message/rep1",
+			"application/json", []byte(`{"msgtype":"m.text","body":"buy cheap stuff"}`), &sent)
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/report/"+url.PathEscape(sent.EventID),
+			"application/json", []byte(`{"reason":"spam","score":-80}`), nil)
+
+		l, err := c.EventReports.List(ctx, &ListEventReportsOptions{RoomID: cr.RoomID, EventSender: bad})
+		if err != nil || l.Total != 1 || len(l.Reports) != 1 {
+			t.Fatalf("list: %+v %v", l, err)
+		}
+		r := l.Reports[0]
+		if r.EventID != sent.EventID || r.UserID != who.UserID || r.Sender != bad || r.Reason != "spam" ||
+			r.Score == nil || *r.Score != -80 || r.Name != "Reported" || r.ReceivedTS == 0 {
+			t.Errorf("report: %+v", r)
+		}
+		var n int
+		for got, err := range c.EventReports.All(ctx, &ListEventReportsOptions{Limit: 1, EventSender: bad}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID == r.ID {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("All saw the report %d times", n)
+		}
+		d, err := c.EventReports.Get(ctx, r.ID)
+		if err != nil || d.ID != r.ID || !strings.Contains(string(d.Event), "buy cheap stuff") {
+			t.Fatalf("get: %+v %s %v", d, d.Event, err)
+		}
+		if err := c.EventReports.Delete(ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.EventReports.Get(ctx, r.ID); !IsNotFound(err) {
+			t.Errorf("report still there: %v", err)
+		}
+		if err := c.EventReports.Delete(ctx, r.ID); !IsNotFound(err) {
+			t.Errorf("second delete: %v", err)
+		}
+
+		// User reports (Synapse 1.152+).
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/users/"+url.PathEscape(bad)+"/report",
+			"application/json", []byte(`{"reason":"spam account"}`), nil)
+		ul, err := c.UserReports.List(ctx, &ListUserReportsOptions{TargetUserID: bad})
+		if err != nil || ul.Total != 1 || len(ul.Reports) != 1 {
+			t.Fatalf("user reports: %+v %v", ul, err)
+		}
+		ur := ul.Reports[0]
+		if ur.TargetUserID != bad || ur.UserID != who.UserID || ur.Reason != "spam account" || ur.ReceivedTS == 0 {
+			t.Errorf("user report: %+v", ur)
+		}
+		if got, err := c.UserReports.Get(ctx, ur.ID); err != nil || *got != ur {
+			t.Errorf("user report get: %+v %v", got, err)
+		}
+		if err := c.UserReports.Delete(ctx, ur.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.UserReports.Get(ctx, ur.ID); !IsNotFound(err) {
+			t.Errorf("user report still there: %v", err)
+		}
+	})
 }
