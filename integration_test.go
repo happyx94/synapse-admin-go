@@ -207,6 +207,95 @@ func TestIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("room upgrade", func(t *testing.T) {
+		rv, err := c.Server.RoomVersions(ctx)
+		if err != nil || rv.Default == "" || !rv.IsStable("11") || !rv.IsAvailable("12") {
+			t.Fatalf("room versions: %+v %v", rv, err)
+		}
+		if me, err := c.WhoAmI(ctx); err != nil || me != who.UserID {
+			t.Fatalf("whoami = %q %v", me, err)
+		}
+
+		// A private v10 room owned by another local user, which the admin isn't in.
+		owner := fmt.Sprintf("@up%d:%s", time.Now().UnixNano(), server)
+		if _, _, err := c.Users.Put(ctx, owner, UserUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), owner, true) })
+		var login struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(owner)+"/login", nil, map[string]any{}, &login); err != nil {
+			t.Fatal(err)
+		}
+		var cr struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, login.AccessToken, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"name":"Upgrade me","preset":"private_chat","room_version":"10"}`), &cr)
+		rooms := []string{cr.RoomID}
+		t.Cleanup(func() {
+			for _, r := range rooms {
+				c.Rooms.Delete(context.Background(), r, DeleteRoomRequest{})
+			}
+		})
+
+		if _, err := c.Rooms.Upgrade(ctx, cr.RoomID, UpgradeRoomRequest{NewVersion: "11"}); !IsForbidden(err) {
+			t.Fatalf("upgrade while not in the room: %v", err)
+		}
+		if err := c.Rooms.MakeRoomAdmin(ctx, cr.RoomID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Rooms.JoinUser(ctx, cr.RoomID, who.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Rooms.Upgrade(ctx, cr.RoomID, UpgradeRoomRequest{NewVersion: "no-such-version"}); !HasErrCode(err, ErrCodeUnsupportedRoomVersion) {
+			t.Fatalf("unsupported version: %v", err)
+		}
+		newID, err := c.Rooms.Upgrade(ctx, cr.RoomID, UpgradeRoomRequest{NewVersion: "11"})
+		if err != nil || newID == "" || newID == cr.RoomID {
+			t.Fatalf("upgrade: %q %v", newID, err)
+		}
+		rooms = append(rooms, newID)
+		eventually(t, "tombstone on the old room", func() bool {
+			d, err := c.Rooms.Get(ctx, cr.RoomID)
+			return err == nil && d.Tombstoned && d.ReplacementRoom == newID
+		})
+		eventually(t, "replacement room in the admin API", func() bool {
+			d, err := c.Rooms.Get(ctx, newID)
+			return err == nil && d.Version == "11" && d.Name == "Upgrade me"
+		})
+
+		// v12 takes extra creators.
+		v12, err := c.Rooms.Upgrade(ctx, newID, UpgradeRoomRequest{NewVersion: "12", AdditionalCreators: []string{owner}})
+		if err != nil {
+			t.Fatalf("upgrade to 12: %v", err)
+		}
+		rooms = append(rooms, v12)
+		var create struct {
+			Type    string `json:"type"`
+			Content struct {
+				RoomVersion        string   `json:"room_version"`
+				AdditionalCreators []string `json:"additional_creators"`
+			} `json:"content"`
+		}
+		eventually(t, "v12 create event", func() bool {
+			st, err := c.Rooms.State(ctx, v12)
+			if err != nil {
+				return false
+			}
+			for _, ev := range st {
+				if json.Unmarshal(ev, &create) == nil && create.Type == "m.room.create" {
+					return true
+				}
+			}
+			return false
+		})
+		if create.Content.RoomVersion != "12" || !slices.Contains(create.Content.AdditionalCreators, owner) {
+			t.Errorf("v12 create content: %+v", create.Content)
+		}
+	})
+
 	t.Run("rooms and media", func(t *testing.T) {
 		alias := fmt.Sprintf("it%d", time.Now().UnixNano())
 		var cr struct {

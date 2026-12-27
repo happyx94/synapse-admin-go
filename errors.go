@@ -31,6 +31,9 @@ const (
 	ErrCodeBadJSON         = "M_BAD_JSON"
 	ErrCodeNotJSON         = "M_NOT_JSON"
 	ErrCodeUserDeactivated = "M_USER_DEACTIVATED"
+	// ErrCodeUnsupportedRoomVersion means the server can't create rooms of
+	// the requested version.
+	ErrCodeUnsupportedRoomVersion = "M_UNSUPPORTED_ROOM_VERSION"
 )
 
 // Error is a non-2xx response from the homeserver. ErrCode and Message come

@@ -100,11 +100,21 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Area | Calls |
 |---|---|
 | Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia |
-| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, MakeRoomAdmin, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
+| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
-| Server | Version, SendNotice, SendNoticeContent |
+| Server | Version, RoomVersions, SendNotice, SendNoticeContent |
+| Client | WhoAmI |
+
+Synapse has no admin endpoint for room upgrades, so `Rooms.Upgrade` calls the client API as the token's user. The admin has to be in the room with power to send `m.room.tombstone`. For a room it isn't in:
+
+```go
+me, _ := c.WhoAmI(ctx)
+_ = c.Rooms.MakeRoomAdmin(ctx, roomID, "") // needs a local room admin
+_, _ = c.Rooms.JoinUser(ctx, roomID, me)
+newRoom, err := c.Rooms.Upgrade(ctx, roomID, synapseadmin.UpgradeRoomRequest{NewVersion: "12"})
+```
 
 Missing something you use? Open an issue or a PR.
 
