@@ -91,3 +91,14 @@ func TestRoomsUpgrade(t *testing.T) {
 		t.Error("empty version: no error")
 	}
 }
+
+func TestRoomsJoin(t *testing.T) {
+	c, ft := newTestClient(t, fakeResp{body: `{"room_id":"!r:example.org"}`})
+	id, err := c.Rooms.Join(context.Background(), "#room:example.org")
+	if err != nil || id != "!r:example.org" {
+		t.Fatalf("join = %q %v", id, err)
+	}
+	if r := ft.reqs[0]; r.method != "POST" || r.uri != "/_matrix/client/v3/join/%23room:example.org" || string(r.body) != "{}" {
+		t.Errorf("request = %s %s %s", r.method, r.uri, r.body)
+	}
+}

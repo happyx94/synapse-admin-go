@@ -106,6 +106,17 @@ func (c *Client) WhoAmI(ctx context.Context) (string, error) {
 	return r.UserID, nil
 }
 
+// Join joins the token's own user to a room through the client-server API
+// and returns the room ID. Unlike JoinUser it can accept an invite to a
+// private room the admin isn't in yet, such as the one MakeRoomAdmin sends.
+func (s *RoomsService) Join(ctx context.Context, roomIDOrAlias string) (string, error) {
+	var r struct {
+		RoomID string `json:"room_id"`
+	}
+	err := s.c.Do(ctx, http.MethodPost, "/_matrix/client/v3/join/"+seg(roomIDOrAlias), nil, map[string]any{}, &r)
+	return r.RoomID, err
+}
+
 // UpgradeRoomRequest is the body of POST /_matrix/client/v3/rooms/<room_id>/upgrade.
 type UpgradeRoomRequest struct {
 	// NewVersion is the room version for the replacement room, e.g. "11".
@@ -120,8 +131,8 @@ type UpgradeRoomRequest struct {
 //
 // Synapse has no admin endpoint for this, so Upgrade calls the client-server
 // API as the token's user. That user must be joined to the room and allowed
-// to send m.room.tombstone. For a room the admin isn't in, MakeRoomAdmin and
-// JoinUser can get it there first, as long as a local user is a room admin.
+// to send m.room.tombstone. For a room the admin isn't in, MakeRoomAdmin
+// (which needs a local room admin) followed by Join gets it there first.
 // Members are not moved; clients offer to follow the tombstone.
 func (s *RoomsService) Upgrade(ctx context.Context, roomID string, req UpgradeRoomRequest) (string, error) {
 	if req.NewVersion == "" {

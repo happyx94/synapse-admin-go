@@ -246,8 +246,12 @@ func TestIntegration(t *testing.T) {
 		if err := c.Rooms.MakeRoomAdmin(ctx, cr.RoomID, ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Rooms.JoinUser(ctx, cr.RoomID, who.UserID); err != nil {
-			t.Fatal(err)
+		// The admin join API refuses private rooms the admin isn't in.
+		if _, err := c.Rooms.JoinUser(ctx, cr.RoomID, who.UserID); !IsForbidden(err) {
+			t.Fatalf("admin join to a private room: %v", err)
+		}
+		if id, err := c.Rooms.Join(ctx, cr.RoomID); err != nil || id != cr.RoomID {
+			t.Fatalf("join after make_room_admin: %q %v", id, err)
 		}
 		if _, err := c.Rooms.Upgrade(ctx, cr.RoomID, UpgradeRoomRequest{NewVersion: "no-such-version"}); !HasErrCode(err, ErrCodeUnsupportedRoomVersion) {
 			t.Fatalf("unsupported version: %v", err)
