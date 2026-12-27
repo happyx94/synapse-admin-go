@@ -3,6 +3,7 @@ package synapseadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -143,11 +144,15 @@ func TestEventReportGetDelete(t *testing.T) {
 	if err := c.EventReports.Delete(ctx, 8); !IsNotFound(err) {
 		t.Errorf("missing report: %v", err)
 	}
-	if _, err := c.EventReports.Get(ctx, -1); err == nil {
-		t.Error("negative id accepted by Get")
+	n := len(ft.reqs)
+	if _, err := c.EventReports.Get(ctx, -1); !errors.Is(err, errReportID) {
+		t.Errorf("negative id, Get: %v", err)
 	}
-	if err := c.EventReports.Delete(ctx, -1); err == nil {
-		t.Error("negative id accepted by Delete")
+	if err := c.EventReports.Delete(ctx, -1); !errors.Is(err, errReportID) {
+		t.Errorf("negative id, Delete: %v", err)
+	}
+	if len(ft.reqs) != n {
+		t.Error("negative id was sent")
 	}
 }
 
@@ -172,6 +177,16 @@ func TestEventReportJSONRoundTrip(t *testing.T) {
 	}
 	if out.Reason != "rude" || out.Score == nil || *out.Score != -40 || string(out.Event) != `{"type":"m.room.message"}` {
 		t.Errorf("round trip = %+v %s", out.EventReport, out.Event)
+	}
+	// Empty event: no event_json key, no error.
+	b, err = json.Marshal(EventReportDetails{EventReport: EventReport{ID: 2}, Event: json.RawMessage{}})
+	if err != nil || strings.Contains(string(b), "event_json") {
+		t.Errorf("empty event = %s %v", b, err)
+	}
+	// Key order matches a plain report.
+	p, _ := json.Marshal(EventReport{ID: 2})
+	if !strings.HasPrefix(string(b), strings.TrimSuffix(string(p), "}")) {
+		t.Errorf("key order: %s vs %s", b, p)
 	}
 	// A plain report has no event_json key at all.
 	b, _ = json.Marshal(EventReport{ID: 1})

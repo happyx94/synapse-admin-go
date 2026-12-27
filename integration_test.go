@@ -474,9 +474,15 @@ func TestIntegration(t *testing.T) {
 		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/report/"+url.PathEscape(sent.EventID),
 			"application/json", []byte(`{"reason":"spam","score":-80}`), nil)
 
-		l, err := c.EventReports.List(ctx, &ListEventReportsOptions{RoomID: cr.RoomID, EventSender: bad})
-		if err != nil || l.Total != 1 || len(l.Reports) != 1 {
-			t.Fatalf("list: %+v %v", l, err)
+		// The list joins room stats, which Synapse fills in the background.
+		var l *EventReportList
+		var err error
+		eventually(t, "event report listed", func() bool {
+			l, err = c.EventReports.List(ctx, &ListEventReportsOptions{RoomID: cr.RoomID, EventSender: bad})
+			return err == nil && len(l.Reports) == 1 && l.Reports[0].Name == "Reported"
+		})
+		if l.Total != 1 {
+			t.Fatalf("list: %+v", l)
 		}
 		r := l.Reports[0]
 		if r.EventID != sent.EventID || r.UserID != who.UserID || r.Sender != bad || r.Reason != "spam" ||
@@ -509,7 +515,17 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("second delete: %v", err)
 		}
 
-		// User reports (Synapse 1.152+).
+	})
+
+	t.Run("user reports", func(t *testing.T) {
+		if _, err := c.UserReports.List(ctx, &ListUserReportsOptions{Limit: 1}); HasErrCode(err, ErrCodeUnrecognized) {
+			t.Skip("user reports need Synapse 1.152+")
+		}
+		bad := fmt.Sprintf("@urep%d:%s", time.Now().UnixNano(), server)
+		if _, _, err := c.Users.Put(ctx, bad, UserUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), bad, true) })
 		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/users/"+url.PathEscape(bad)+"/report",
 			"application/json", []byte(`{"reason":"spam account"}`), nil)
 		ul, err := c.UserReports.List(ctx, &ListUserReportsOptions{TargetUserID: bad})

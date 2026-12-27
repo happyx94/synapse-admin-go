@@ -31,8 +31,8 @@ type EventReport struct {
 	Sender string `json:"sender"`
 	// Reason is the reporter's comment, often empty.
 	Reason string `json:"-"`
-	// Score runs from -100 (most offensive) to 0 (inoffensive). Nil when the
-	// reporter didn't give one.
+	// Score is -100 (most offensive) to 0 (inoffensive) by the spec, though
+	// servers don't enforce the range. Nil when the reporter didn't give one.
 	Score *int `json:"-"`
 }
 
@@ -62,7 +62,8 @@ func (r *EventReport) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// MarshalJSON writes the report in Synapse's format.
+// MarshalJSON writes the report with Synapse's field names. Fields Synapse
+// sends as null come back as "".
 func (r EventReport) MarshalJSON() ([]byte, error) {
 	type plain EventReport
 	return json.Marshal(struct {
@@ -96,18 +97,19 @@ func (d *EventReportDetails) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// MarshalJSON writes the report and the event in Synapse's format.
+// MarshalJSON writes the report and the event with Synapse's field names.
 func (d EventReportDetails) MarshalJSON() ([]byte, error) {
-	b, err := d.EventReport.MarshalJSON()
-	if err != nil || d.Event == nil {
-		return b, err
+	type plain EventReport
+	var ev json.RawMessage
+	if len(d.Event) > 0 {
+		ev = d.Event
 	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, err
-	}
-	m["event_json"] = d.Event
-	return json.Marshal(m)
+	return json.Marshal(struct {
+		plain
+		Reason string          `json:"reason"`
+		Score  *int            `json:"score"`
+		Event  json.RawMessage `json:"event_json,omitempty"`
+	}{plain(d.EventReport), d.Reason, d.Score, ev})
 }
 
 // EventReportList is one page of event reports.
@@ -124,9 +126,10 @@ type ListEventReportsOptions struct {
 	Limit int
 	// Dir is "b" (newest first, the default) or "f".
 	Dir string
-	// UserID matches reporters whose user ID contains this text.
+	// UserID matches reporters whose user ID contains this text. Synapse
+	// uses SQL LIKE without escaping, so _ and % act as wildcards.
 	UserID string
-	// RoomID matches room IDs that contain this text.
+	// RoomID matches room IDs that contain this text (LIKE, as UserID).
 	RoomID string
 	// EventSender is the exact user ID of whoever sent the reported events.
 	EventSender string
@@ -167,7 +170,9 @@ func (s *EventReportsService) List(ctx context.Context, opts *ListEventReportsOp
 	return &l, nil
 }
 
-// All iterates over every event report matching opts.
+// All iterates over every event report matching opts. Synapse pages by
+// offset, so reports filed or deleted during the walk can shift pages and
+// repeat or skip entries. Collect IDs first if you plan to delete them.
 func (s *EventReportsService) All(ctx context.Context, opts *ListEventReportsOptions) iter.Seq2[EventReport, error] {
 	return func(yield func(EventReport, error) bool) {
 		o := ListEventReportsOptions{}
@@ -195,7 +200,9 @@ func (s *EventReportsService) All(ctx context.Context, opts *ListEventReportsOpt
 
 var errReportID = errors.New("synapseadmin: report ID must not be negative")
 
-// Get returns one event report with the reported event.
+// Get returns one event report with the reported event. Synapse answers
+// 404 when it no longer has the event or the room's stats, even though List
+// still shows the report; Delete works either way.
 func (s *EventReportsService) Get(ctx context.Context, id int64) (*EventReportDetails, error) {
 	if id < 0 {
 		return nil, errReportID
@@ -246,9 +253,11 @@ type ListUserReportsOptions struct {
 	Limit int
 	// Dir is "b" (newest first, the default) or "f".
 	Dir string
-	// UserID matches reporters whose user ID contains this text.
+	// UserID matches reporters whose user ID contains this text. Synapse
+	// uses SQL LIKE without escaping, so _ and % act as wildcards.
 	UserID string
-	// TargetUserID matches reported users whose user ID contains this text.
+	// TargetUserID matches reported users whose user ID contains this text
+	// (LIKE, as UserID).
 	TargetUserID string
 }
 
@@ -284,7 +293,8 @@ func (s *UserReportsService) List(ctx context.Context, opts *ListUserReportsOpti
 	return &l, nil
 }
 
-// All iterates over every user report matching opts.
+// All iterates over every user report matching opts. Paging is offset
+// based, with the same caveat as EventReportsService.All.
 func (s *UserReportsService) All(ctx context.Context, opts *ListUserReportsOptions) iter.Seq2[UserReport, error] {
 	return func(yield func(UserReport, error) bool) {
 		o := ListUserReportsOptions{}
