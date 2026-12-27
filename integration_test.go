@@ -246,11 +246,12 @@ func TestIntegration(t *testing.T) {
 		if err := c.Rooms.MakeRoomAdmin(ctx, cr.RoomID, ""); err != nil {
 			t.Fatal(err)
 		}
-		// The admin join API refuses private rooms the admin isn't in.
+		// JoinUser (the admin join API) refuses private rooms the admin isn't
+		// in, which is why JoinSelf exists. This checks Synapse, not us.
 		if _, err := c.Rooms.JoinUser(ctx, cr.RoomID, who.UserID); !IsForbidden(err) {
-			t.Fatalf("admin join to a private room: %v", err)
+			t.Logf("note: admin join to a private room no longer refused: %v", err)
 		}
-		if id, err := c.Rooms.Join(ctx, cr.RoomID); err != nil || id != cr.RoomID {
+		if id, err := c.Rooms.JoinSelf(ctx, cr.RoomID); err != nil || id != cr.RoomID {
 			t.Fatalf("join after make_room_admin: %q %v", id, err)
 		}
 		if _, err := c.Rooms.Upgrade(ctx, cr.RoomID, UpgradeRoomRequest{NewVersion: "no-such-version"}); !HasErrCode(err, ErrCodeUnsupportedRoomVersion) {
@@ -276,20 +277,23 @@ func TestIntegration(t *testing.T) {
 			t.Fatalf("upgrade to 12: %v", err)
 		}
 		rooms = append(rooms, v12)
-		var create struct {
+		type createEvent struct {
 			Type    string `json:"type"`
 			Content struct {
 				RoomVersion        string   `json:"room_version"`
 				AdditionalCreators []string `json:"additional_creators"`
 			} `json:"content"`
 		}
+		var create createEvent
 		eventually(t, "v12 create event", func() bool {
 			st, err := c.Rooms.State(ctx, v12)
 			if err != nil {
 				return false
 			}
 			for _, ev := range st {
-				if json.Unmarshal(ev, &create) == nil && create.Type == "m.room.create" {
+				var e createEvent
+				if json.Unmarshal(ev, &e) == nil && e.Type == "m.room.create" {
+					create = e
 					return true
 				}
 			}

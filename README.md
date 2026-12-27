@@ -100,19 +100,27 @@ err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/event_reports", nil, nil, &
 | Area | Calls |
 |---|---|
 | Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia |
-| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, Join, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
+| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
 | Server | Version, RoomVersions, SendNotice, SendNoticeContent |
 | Client | WhoAmI |
 
-Synapse has no admin endpoint for room upgrades, so `Rooms.Upgrade` calls the client API as the token's user. The admin has to be in the room with power to send `m.room.tombstone`. For a room it isn't in:
+Synapse has no admin endpoint for room upgrades, so `Rooms.Upgrade` calls the client API as the token's user. The admin has to be in the room with power to send `m.room.tombstone`. From room version 12 whoever upgrades becomes the new room's creator, so pass the old owners as extra creators. For a room the admin isn't in:
 
 ```go
-_ = c.Rooms.MakeRoomAdmin(ctx, roomID, "") // needs a local room admin; invites the admin
-_, _ = c.Rooms.Join(ctx, roomID)           // accepts the invite as the token's user
-newRoom, err := c.Rooms.Upgrade(ctx, roomID, synapseadmin.UpgradeRoomRequest{NewVersion: "12"})
+// MakeRoomAdmin needs a local room admin and invites the admin to private rooms.
+if err := c.Rooms.MakeRoomAdmin(ctx, roomID, ""); err != nil {
+	return err
+}
+if _, err := c.Rooms.JoinSelf(ctx, roomID); err != nil { // accepts that invite
+	return err
+}
+newRoom, err := c.Rooms.Upgrade(ctx, roomID, synapseadmin.UpgradeRoomRequest{
+	NewVersion:         "12",
+	AdditionalCreators: []string{"@owner:example.org"}, // keep the old owner on top
+})
 ```
 
 Missing something you use? Open an issue or a PR.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -62,7 +63,7 @@ func compareRoomVersions(a, b string) int {
 }
 
 func versionNumber(s string) (int, bool) {
-	if s == "" || len(s) > 6 {
+	if s == "" || len(s) > 6 || (len(s) > 1 && s[0] == '0') {
 		return 0, false
 	}
 	n := 0
@@ -106,14 +107,19 @@ func (c *Client) WhoAmI(ctx context.Context) (string, error) {
 	return r.UserID, nil
 }
 
-// Join joins the token's own user to a room through the client-server API
-// and returns the room ID. Unlike JoinUser it can accept an invite to a
+// JoinSelf joins the token's own user to a room through the client-server
+// API and returns the room ID. Unlike JoinUser it can accept an invite to a
 // private room the admin isn't in yet, such as the one MakeRoomAdmin sends.
-func (s *RoomsService) Join(ctx context.Context, roomIDOrAlias string) (string, error) {
+// via names servers to join through, needed for some remote rooms.
+func (s *RoomsService) JoinSelf(ctx context.Context, roomIDOrAlias string, via ...string) (string, error) {
+	var q url.Values
+	if len(via) > 0 {
+		q = url.Values{"via": via}
+	}
 	var r struct {
 		RoomID string `json:"room_id"`
 	}
-	err := s.c.Do(ctx, http.MethodPost, "/_matrix/client/v3/join/"+seg(roomIDOrAlias), nil, map[string]any{}, &r)
+	err := s.c.Do(ctx, http.MethodPost, "/_matrix/client/v3/join/"+seg(roomIDOrAlias), q, map[string]any{}, &r)
 	return r.RoomID, err
 }
 
@@ -122,7 +128,7 @@ type UpgradeRoomRequest struct {
 	// NewVersion is the room version for the replacement room, e.g. "11".
 	NewVersion string `json:"new_version"`
 	// AdditionalCreators are extra users who become creators of the new
-	// room. Only room version 12 and later use it.
+	// room. Servers ignore it for room versions before 12.
 	AdditionalCreators []string `json:"additional_creators,omitempty"`
 }
 
@@ -132,8 +138,13 @@ type UpgradeRoomRequest struct {
 // Synapse has no admin endpoint for this, so Upgrade calls the client-server
 // API as the token's user. That user must be joined to the room and allowed
 // to send m.room.tombstone. For a room the admin isn't in, MakeRoomAdmin
-// (which needs a local room admin) followed by Join gets it there first.
+// (which needs a local room admin) followed by JoinSelf gets it there first.
 // Members are not moved; clients offer to follow the tombstone.
+//
+// From room version 12 the upgrading user becomes the new room's creator,
+// which outranks every power level. List the old owners in
+// AdditionalCreators to keep them on top. The server does not refuse a
+// downgrade or a second upgrade of a tombstoned room; check first.
 func (s *RoomsService) Upgrade(ctx context.Context, roomID string, req UpgradeRoomRequest) (string, error) {
 	if req.NewVersion == "" {
 		return "", errors.New("synapseadmin: Upgrade needs NewVersion")
