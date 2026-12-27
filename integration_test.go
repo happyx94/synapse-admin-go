@@ -550,4 +550,61 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("user report still there: %v", err)
 		}
 	})
+
+	t.Run("federation", func(t *testing.T) {
+		// A key query for a user on a server that doesn't resolve fails at
+		// once and puts that server into backoff, which gives us a
+		// destination to look at and reset without a second homeserver.
+		dead := fmt.Sprintf("it%d.invalid", time.Now().UnixNano())
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/keys/query", "application/json",
+			[]byte(`{"device_keys":{"@x:`+dead+`":[]}}`), nil)
+		var d *Destination
+		eventually(t, "backoff for "+dead, func() bool {
+			var err error
+			d, err = c.Federation.GetDestination(ctx, dead)
+			return err == nil && d.Failing()
+		})
+		if d.Destination != dead || d.RetryInterval <= 0 || d.FailureTS == nil {
+			t.Errorf("destination = %+v", d)
+		}
+		l, err := c.Federation.ListDestinations(ctx, &ListDestinationsOptions{Destination: dead[:len(dead)-8]})
+		if err != nil || l.Total != 1 || len(l.Destinations) != 1 || l.Destinations[0].Destination != dead {
+			t.Fatalf("filtered list: %+v %v", l, err)
+		}
+		found := false
+		for x, err := range c.Federation.AllDestinations(ctx, &ListDestinationsOptions{Limit: 1, OrderBy: DestinationOrderFailureTS, Dir: "b"}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = found || x.Destination == dead
+		}
+		if !found {
+			t.Errorf("%s missing from AllDestinations", dead)
+		}
+		rl, err := c.Federation.ListDestinationRooms(ctx, dead, nil)
+		if err != nil || rl.Total != 0 || len(rl.Rooms) != 0 {
+			t.Errorf("rooms: %+v %v", rl, err)
+		}
+		if err := c.Federation.ResetConnection(ctx, dead); err != nil {
+			t.Fatal(err)
+		}
+		if d, err := c.Federation.GetDestination(ctx, dead); err != nil || d.Failing() || d.FailureTS != nil {
+			t.Errorf("after reset: %+v %v", d, err)
+		}
+		// Nothing is queued for the dead server, so the reset doesn't make it
+		// fail again and a second reset has nothing to clear.
+		if err := c.Federation.ResetConnection(ctx, dead); !HasErrCode(err, ErrCodeUnknown) {
+			t.Errorf("second reset: %v", err)
+		}
+		unknown := fmt.Sprintf("never%d.invalid", time.Now().UnixNano())
+		if _, err := c.Federation.GetDestination(ctx, unknown); !IsNotFound(err) {
+			t.Errorf("unknown destination: %v", err)
+		}
+		if _, err := c.Federation.ListDestinationRooms(ctx, unknown, nil); !IsNotFound(err) {
+			t.Errorf("unknown destination rooms: %v", err)
+		}
+		if err := c.Federation.ResetConnection(ctx, unknown); !IsNotFound(err) {
+			t.Errorf("unknown destination reset: %v", err)
+		}
+	})
 }
