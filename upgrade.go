@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -110,12 +109,11 @@ func (c *Client) WhoAmI(ctx context.Context) (string, error) {
 // JoinSelf joins the token's own user to a room through the client-server
 // API and returns the room ID. Unlike JoinUser it can accept an invite to a
 // private room the admin isn't in yet, such as the one MakeRoomAdmin sends.
-// via names servers to join through, needed for some remote rooms.
+// via names servers to join a room ID through when this server isn't in it
+// yet. Synapse ignores it for aliases and uses the alias lookup's servers.
+// Empty entries are dropped.
 func (s *RoomsService) JoinSelf(ctx context.Context, roomIDOrAlias string, via ...string) (string, error) {
-	var q url.Values
-	if len(via) > 0 {
-		q = url.Values{"via": via}
-	}
+	q := viaQuery("via", via)
 	var r struct {
 		RoomID string `json:"room_id"`
 	}

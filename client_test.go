@@ -561,3 +561,20 @@ func TestRoomsPurgeHistoryNeedsOneCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomsJoinUserVia(t *testing.T) {
+	c, ft := newTestClient(t, fakeResp{body: `{"room_id":"!r:example.org"}`}, fakeResp{body: `{"room_id":"!r:example.org"}`})
+	ctx := context.Background()
+	if _, err := c.Rooms.JoinUser(ctx, "!r:example.org", "@bob:example.org", "a.example", "", "b.example"); err != nil {
+		t.Fatal(err)
+	}
+	if r := ft.reqs[0]; r.method != "POST" || r.uri != "/_synapse/admin/v1/join/%21r:example.org?server_name=a.example&server_name=b.example" || string(r.body) != `{"user_id":"@bob:example.org"}` {
+		t.Errorf("request = %s %s %s", r.method, r.uri, r.body)
+	}
+	if _, err := c.Rooms.JoinUser(ctx, "!r:example.org", "@bob:example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if r := ft.reqs[1]; r.uri != "/_synapse/admin/v1/join/%21r:example.org" {
+		t.Errorf("no via: uri = %s", r.uri)
+	}
+}

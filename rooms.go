@@ -185,13 +185,23 @@ func (s *RoomsService) SetBlocked(ctx context.Context, roomID string, block bool
 		map[string]any{"block": block}, nil)
 }
 
-// JoinUser force-joins a local user to a room the server is in. roomIDOrAlias
-// may be a room ID or alias. It returns the joined room ID.
-func (s *RoomsService) JoinUser(ctx context.Context, roomIDOrAlias, userID string) (string, error) {
+// JoinUser force-joins a local user to a room. roomIDOrAlias may be a room
+// ID or alias. It returns the joined room ID.
+//
+// If the server is in the room and it isn't public, the token's user must be
+// in it too and allowed to invite; Synapse invites the user first.
+//
+// via names servers to join a room ID through when this server isn't in it
+// yet (sent as server_name, which Synapse reads but doesn't document). No
+// invite is sent then, so the room must be public or the user already
+// invited. Synapse ignores via for aliases and uses the alias lookup's
+// servers instead. Empty entries are dropped; use punycode for IDN hosts.
+func (s *RoomsService) JoinUser(ctx context.Context, roomIDOrAlias, userID string, via ...string) (string, error) {
+	q := viaQuery("server_name", via)
 	var r struct {
 		RoomID string `json:"room_id"`
 	}
-	err := s.c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/join/"+seg(roomIDOrAlias), nil,
+	err := s.c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/join/"+seg(roomIDOrAlias), q,
 		map[string]any{"user_id": userID}, &r)
 	return r.RoomID, err
 }
@@ -343,4 +353,18 @@ func (s *RoomsService) PurgeHistoryStatus(ctx context.Context, purgeID string) (
 		return nil, err
 	}
 	return &r, nil
+}
+
+// viaQuery builds the join servers query, dropping empty entries.
+func viaQuery(key string, via []string) url.Values {
+	var hosts []string
+	for _, h := range via {
+		if h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	return url.Values{key: hosts}
 }

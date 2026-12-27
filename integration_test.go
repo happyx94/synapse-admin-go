@@ -338,6 +338,10 @@ func TestIntegration(t *testing.T) {
 		if id, err := c.Rooms.JoinUser(ctx, d.CanonicalAlias, who.UserID); err != nil || id != cr.RoomID {
 			t.Fatalf("join by alias: %q %v", id, err)
 		}
+		// server_name is accepted; Synapse ignores it for rooms it's already in.
+		if id, err := c.Rooms.JoinUser(ctx, cr.RoomID, who.UserID, server); err != nil || id != cr.RoomID {
+			t.Fatalf("join with via: %q %v", id, err)
+		}
 
 		srv, mid, err := ParseMXC(up.ContentURI)
 		if err != nil {
