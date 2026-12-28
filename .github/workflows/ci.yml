@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,6 +45,7 @@ jobs:
       - name: Start Postgres
         if: matrix.db == 'postgres'
         run: |
+          for i in 1 2 3; do docker pull -q postgres:17 && break; [ "$i" = 3 ] && exit 1; sleep 15; done
           docker run -d --name pg --network host \
             -e POSTGRES_USER=synapse -e POSTGRES_PASSWORD=synapse -e POSTGRES_DB=synapse \
             -e POSTGRES_INITDB_ARGS="--encoding=UTF8 --lc-collate=C --lc-ctype=C" \
@@ -55,6 +57,7 @@ jobs:
       - name: Start Synapse
         run: |
           mkdir -p synapse-data
+          for i in 1 2 3; do docker pull -q "$SYNAPSE_IMAGE" && break; [ "$i" = 3 ] && exit 1; sleep 15; done
           docker run --rm -v "$PWD/synapse-data:/data" \
             -e SYNAPSE_SERVER_NAME=example.test -e SYNAPSE_REPORT_STATS=no \
             "$SYNAPSE_IMAGE" generate
@@ -71,11 +74,7 @@ jobs:
             sudo grep -A7 '^database:' synapse-data/homeserver.yaml | grep -v password
           fi
           docker run -d --name synapse --network host -v "$PWD/synapse-data:/data" "$SYNAPSE_IMAGE"
-          for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:8008/health && break
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:8008/health
+          bash .github/scripts/wait-for-service.sh http://127.0.0.1:8008/health synapse 300
       - name: Create admin and log in
         run: |
           PW="$(openssl rand -hex 16)"
