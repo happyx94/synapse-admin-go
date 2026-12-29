@@ -78,6 +78,15 @@ func WithMaxResponseBytes(n int64) Option {
 // "https://matrix.example.org") that authenticates with the access token of a
 // server admin.
 func New(baseURL, accessToken string, opts ...Option) (*Client, error) {
+	if accessToken == "" {
+		return nil, errors.New("synapseadmin: access token is empty")
+	}
+	return newClient(baseURL, accessToken, opts...)
+}
+
+// newClient builds a Client. An empty token sends no Authorization header,
+// which only the shared-secret registration endpoint accepts.
+func newClient(baseURL, accessToken string, opts ...Option) (*Client, error) {
 	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
 	if err != nil {
 		// The parse error repeats parts of the input, which may hold a password.
@@ -96,9 +105,6 @@ func New(baseURL, accessToken string, opts ...Option) (*Client, error) {
 	// u.Fragment is empty for a bare trailing "#", hence the string check.
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(baseURL, "#") {
 		return nil, fmt.Errorf("synapseadmin: base URL must not have a query or fragment: %q", u.Redacted())
-	}
-	if accessToken == "" {
-		return nil, errors.New("synapseadmin: access token is empty")
 	}
 	c := &Client{base: u, token: accessToken, http: http.DefaultClient, userAgent: defaultUserAgent, maxBody: DefaultMaxResponseBytes}
 	for _, o := range opts {
@@ -156,7 +162,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if err != nil {
 		return 0, fmt.Errorf("synapseadmin: build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	req.Header.Set("Accept", "application/json")
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)

@@ -60,7 +60,28 @@ err = c.Media.Quarantine(ctx, server, mediaID)
 redactID, err := c.Users.Redact(ctx, "@spam:example.org", synapseadmin.RedactRequest{Reason: "spam"})
 st, err := c.Users.RedactStatus(ctx, redactID) // poll until st.Done()
 err = c.Users.SetSuspended(ctx, "@spam:example.org", true)
+
+// Read a room's history newest first, only messages.
+for ev, err := range c.Rooms.AllMessages(ctx, "!abc:example.org", &synapseadmin.RoomMessagesOptions{
+	Dir:    "b",
+	Filter: map[string]any{"types": []string{"m.room.message"}},
+}) {
+	// ev is the raw client event
+}
 ```
+
+### First admin
+
+A fresh server has no admin token yet. `RegisterWithSharedSecret` creates an account with the server's
+`registration_shared_secret` instead, the same way `register_new_matrix_user` does:
+
+```go
+u, err := synapseadmin.RegisterWithSharedSecret(ctx, "https://matrix.example.org", sharedSecret,
+	synapseadmin.SharedSecretRegistration{Username: "admin", Password: pw, Admin: true})
+c, err := synapseadmin.New("https://matrix.example.org", u.AccessToken)
+```
+
+It does not work when Synapse uses Matrix Authentication Service.
 
 The token must belong to a server admin. Get one by logging in as an admin user, or from Element under Settings > Help &
 About. `New` uses `http.DefaultClient`, which has no timeout; pass `synapseadmin.WithHTTPClient` or use contexts with
@@ -95,17 +116,18 @@ registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `
 
 ```go
 var out struct {
-	Chunk []json.RawMessage `json:"chunk"`
+	InviteCount int `json:"invite_count"`
 }
-err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/rooms/!abc:example.org/messages", nil, nil, &out)
+err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/users/@alice:example.org/sent_invite_count",
+	url.Values{"from_ts": {"0"}}, nil, &out)
 ```
 
 ## Coverage
 
 | Area | Calls |
 |---|---|
-| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia, SetSuspended, Redact, RedactStatus, RatelimitOverride/SetRatelimitOverride/DeleteRatelimitOverride, FindByThreepid, FindByExternalID |
-| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus, FetchEvent |
+| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Memberships, Devices, Device, CreateDevice, SetDeviceDisplayName, DeleteDevice, DeleteDevices, Pushers, AccountData, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia, SetSuspended, Redact, RedactStatus, RatelimitOverride/SetRatelimitOverride/DeleteRatelimitOverride, FindByThreepid, FindByExternalID, RegisterWithSharedSecret |
+| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus, FetchEvent, Messages/AllMessages, EventContext, TimestampToEvent, ForwardExtremities, DeleteForwardExtremities, Hierarchy/AllHierarchy (Synapse 1.142+) |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
@@ -149,7 +171,7 @@ The integration suite runs against a real Synapse. CI starts one in Docker; to r
 SYNAPSE_URL=http://127.0.0.1:8008 SYNAPSE_ADMIN_TOKEN=... go test -tags integration ./...
 ```
 
-It creates and deletes test users, rooms and media, so point it at a throwaway server.
+Set `SYNAPSE_SHARED_SECRET` too to cover shared-secret registration. It creates and deletes test users, rooms and media, so point it at a throwaway server.
 
 ## License
 

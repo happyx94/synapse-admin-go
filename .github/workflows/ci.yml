@@ -76,6 +76,10 @@ jobs:
         run: |
           PW="$(openssl rand -hex 16)"
           echo "::add-mask::$PW"
+          SECRET="$(sudo sed -n 's/^registration_shared_secret: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' synapse-data/homeserver.yaml)"
+          test -n "$SECRET"
+          echo "::add-mask::$SECRET"
+          echo "SYNAPSE_SHARED_SECRET=$SECRET" >> "$GITHUB_ENV"
           docker exec synapse register_new_matrix_user -c /data/homeserver.yaml \
             -u admin -p "$PW" -a http://localhost:8008
           TOKEN="$(curl -fsS -X POST http://127.0.0.1:8008/_matrix/client/v3/login \

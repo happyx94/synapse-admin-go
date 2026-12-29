@@ -770,4 +770,213 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("failed tasks = %+v, %v", tasks, err)
 		}
 	})
+
+	t.Run("messages and account", func(t *testing.T) {
+		// u owns a room inside a space, sends messages, sets account data and
+		// a pusher; the admin then reads all of it back.
+		n := time.Now().UnixNano()
+		u := fmt.Sprintf("@acct%d:%s", n, server)
+		if _, _, err := c.Users.Put(ctx, u, UserUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), u, true) })
+		var login struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(u)+"/login", nil, map[string]any{}, &login); err != nil {
+			t.Fatal(err)
+		}
+		ut := login.AccessToken
+		// Lift u's message rate limit for the burst below.
+		if _, err := c.Users.SetRatelimitOverride(ctx, u, RatelimitOverride{}); err != nil {
+			t.Fatal(err)
+		}
+
+		var room, space struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, ut, "POST", "/_matrix/client/v3/createRoom", "application/json", []byte(`{"name":"Messages","preset":"private_chat"}`), &room)
+		t.Cleanup(func() { c.Rooms.Delete(context.Background(), room.RoomID, DeleteRoomRequest{}) })
+		clientAPI(t, base, ut, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"name":"Space","preset":"private_chat","creation_content":{"type":"m.space"}}`), &space)
+		t.Cleanup(func() { c.Rooms.Delete(context.Background(), space.RoomID, DeleteRoomRequest{}) })
+		clientAPI(t, base, ut, "PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(space.RoomID)+"/state/m.space.child/"+url.PathEscape(room.RoomID),
+			"application/json", []byte(`{"via":["`+server+`"]}`), nil)
+
+		var ids []string
+		for i := range 3 {
+			var sent struct {
+				EventID string `json:"event_id"`
+			}
+			clientAPI(t, base, ut, "PUT", fmt.Sprintf("/_matrix/client/v3/rooms/%s/send/m.room.message/m%d", url.PathEscape(room.RoomID), i),
+				"application/json", []byte(fmt.Sprintf(`{"msgtype":"m.text","body":"msg %d"}`, i)), &sent)
+			ids = append(ids, sent.EventID)
+		}
+
+		var bodies []string
+		filter := map[string]any{"types": []string{"m.room.message"}}
+		for ev, err := range c.Rooms.AllMessages(ctx, room.RoomID, &RoomMessagesOptions{Dir: "b", Limit: 2, Filter: filter}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			var e struct {
+				Type    string `json:"type"`
+				Content struct {
+					Body string `json:"body"`
+				} `json:"content"`
+			}
+			if err := json.Unmarshal(ev, &e); err != nil || e.Type != "m.room.message" {
+				t.Fatalf("event %s: %v", ev, err)
+			}
+			bodies = append(bodies, e.Content.Body)
+		}
+		if strings.Join(bodies, ",") != "msg 2,msg 1,msg 0" {
+			t.Errorf("messages = %q", bodies)
+		}
+		page, err := c.Rooms.Messages(ctx, room.RoomID, &RoomMessagesOptions{Limit: 1})
+		if err != nil || len(page.Chunk) != 1 || page.End == "" {
+			t.Errorf("first forward page = %+v, %v", page, err)
+		}
+
+		ec, err := c.Rooms.EventContext(ctx, room.RoomID, ids[1], &EventContextOptions{Limit: 2, Filter: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(ec.Event), ids[1]) || len(ec.EventsBefore) != 1 || len(ec.EventsAfter) != 1 ||
+			!strings.Contains(string(ec.EventsBefore[0]), ids[0]) || !strings.Contains(string(ec.EventsAfter[0]), ids[2]) {
+			t.Errorf("context = %+v", ec)
+		}
+		if _, err := c.Rooms.EventContext(ctx, room.RoomID, "$nope"+fmt.Sprint(n), nil); !IsNotFound(err) {
+			t.Errorf("EventContext unknown: %v", err)
+		}
+
+		future := time.Now().Add(time.Hour).UnixMilli()
+		te, err := c.Rooms.TimestampToEvent(ctx, room.RoomID, future, "b")
+		if err != nil || te.EventID != ids[2] || te.OriginServerTS == 0 {
+			t.Errorf("TimestampToEvent b = %+v, %v (want %s)", te, err, ids[2])
+		}
+		if _, err := c.Rooms.TimestampToEvent(ctx, room.RoomID, future, "f"); !IsNotFound(err) {
+			t.Errorf("TimestampToEvent f after the last event: %v", err)
+		}
+
+		fx, err := c.Rooms.ForwardExtremities(ctx, room.RoomID)
+		if err != nil || len(fx) != 1 || fx[0].EventID != ids[2] {
+			t.Errorf("forward extremities = %+v, %v", fx, err)
+		}
+		// With a single extremity there is nothing extra to delete.
+		if del, err := c.Rooms.DeleteForwardExtremities(ctx, room.RoomID); err != nil || del != 0 {
+			t.Errorf("DeleteForwardExtremities = %d, %v", del, err)
+		}
+
+		var hier []HierarchyRoom
+		for r, err := range c.Rooms.AllHierarchy(ctx, space.RoomID, &HierarchyOptions{Limit: 1}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			hier = append(hier, r)
+		}
+		if len(hier) != 2 || hier[0].RoomID != space.RoomID || hier[0].RoomType != "m.space" || len(hier[0].ChildrenState) != 1 ||
+			hier[1].RoomID != room.RoomID || hier[1].Name != "Messages" {
+			t.Errorf("hierarchy = %+v", hier)
+		}
+		zero := 0
+		if h, err := c.Rooms.Hierarchy(ctx, space.RoomID, &HierarchyOptions{MaxDepth: &zero}); err != nil || len(h.Rooms) != 1 {
+			t.Errorf("hierarchy depth 0 = %+v, %v", h, err)
+		}
+
+		if m, err := c.Users.Memberships(ctx, u); err != nil || m[room.RoomID] != "join" || m[space.RoomID] != "join" {
+			t.Errorf("memberships = %v, %v", m, err)
+		}
+
+		clientAPI(t, base, ut, "PUT", "/_matrix/client/v3/user/"+url.PathEscape(u)+"/account_data/org.example.it", "application/json", []byte(`{"n":1}`), nil)
+		clientAPI(t, base, ut, "PUT", "/_matrix/client/v3/user/"+url.PathEscape(u)+"/rooms/"+url.PathEscape(room.RoomID)+"/account_data/org.example.room",
+			"application/json", []byte(`{"r":true}`), nil)
+		ad, err := c.Users.AccountData(ctx, u)
+		if err != nil || string(ad.Global["org.example.it"]) != `{"n":1}` || string(ad.Rooms[room.RoomID]["org.example.room"]) != `{"r":true}` {
+			t.Errorf("account data = %+v, %v", ad, err)
+		}
+
+		if ps, err := c.Users.Pushers(ctx, u); err != nil || len(ps) != 0 {
+			t.Errorf("pushers before = %+v, %v", ps, err)
+		}
+		clientAPI(t, base, ut, "POST", "/_matrix/client/v3/pushers/set", "application/json", []byte(`{"kind":"http","app_id":"org.example.it",
+			"app_display_name":"IT","device_display_name":"ci","pushkey":"pk1","lang":"en",
+			"data":{"url":"https://push.example.com/_matrix/push/v1/notify","format":"event_id_only"}}`), nil)
+		ps, err := c.Users.Pushers(ctx, u)
+		if err != nil || len(ps) != 1 || ps[0].AppID != "org.example.it" || ps[0].Pushkey != "pk1" || ps[0].Kind != "http" ||
+			ps[0].Data.URL != "https://push.example.com/_matrix/push/v1/notify" || ps[0].Data.Format != "event_id_only" || !ps[0].Enabled {
+			t.Errorf("pushers = %+v, %v", ps, err)
+		}
+
+		dev := fmt.Sprintf("ITDEV%d", n)
+		if err := c.Users.CreateDevice(ctx, u, dev); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Users.CreateDevice(ctx, u, dev); err != nil {
+			t.Errorf("CreateDevice again: %v", err)
+		}
+		if err := c.Users.SetDeviceDisplayName(ctx, u, dev, "bridge"); err != nil {
+			t.Fatal(err)
+		}
+		if d, err := c.Users.Device(ctx, u, dev); err != nil || d.DeviceID != dev || d.DisplayName != "bridge" {
+			t.Errorf("device = %+v, %v", d, err)
+		}
+		if err := c.Users.DeleteDevices(ctx, u, []string{dev, "NOSUCHDEVICE"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Users.Device(ctx, u, dev); !IsNotFound(err) {
+			t.Errorf("device after delete: %v", err)
+		}
+	})
+
+	t.Run("shared secret registration", func(t *testing.T) {
+		secret := os.Getenv("SYNAPSE_SHARED_SECRET")
+		if secret == "" {
+			t.Skip("SYNAPSE_SHARED_SECRET not set")
+		}
+		n := time.Now().UnixNano()
+		pw := fmt.Sprintf("pw-%d", n)
+		r := SharedSecretRegistration{Username: fmt.Sprintf("Reg%d", n), Password: pw, DisplayName: "Registered"}
+		u, err := RegisterWithSharedSecret(ctx, base, secret, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), u.UserID, true) })
+		if want := fmt.Sprintf("@reg%d:%s", n, server); u.UserID != want || u.AccessToken == "" || u.DeviceID == "" {
+			t.Fatalf("registered = %s %q (want %s)", u.UserID, u.DeviceID, want)
+		}
+		var me struct {
+			UserID string `json:"user_id"`
+		}
+		clientAPI(t, base, u.AccessToken, "GET", "/_matrix/client/v3/account/whoami", "application/json", nil, &me)
+		if me.UserID != u.UserID {
+			t.Errorf("whoami = %s", me.UserID)
+		}
+		if got, err := c.Users.Get(ctx, u.UserID); err != nil || got.DisplayName != "Registered" || got.Admin {
+			t.Errorf("user = %+v, %v", got, err)
+		}
+
+		ra := SharedSecretRegistration{Username: fmt.Sprintf("regadm%d", n), Password: pw, Admin: true, UserType: "bot", InhibitLogin: true}
+		ua, err := c.Users.RegisterWithSharedSecret(ctx, secret, ra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), ua.UserID, true) })
+		if ua.AccessToken != "" || ua.DeviceID != "" {
+			t.Errorf("inhibit_login still logged in: device %q", ua.DeviceID)
+		}
+		if got, err := c.Users.Get(ctx, ua.UserID); err != nil || !got.Admin || got.UserType != "bot" {
+			t.Errorf("admin bot = %+v, %v", got, err)
+		}
+
+		bad := SharedSecretRegistration{Username: fmt.Sprintf("regbad%d", n), Password: pw}
+		_, err = RegisterWithSharedSecret(ctx, base, "wrong-"+secret, bad)
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+			t.Errorf("wrong secret: %v", err)
+		}
+		if err != nil && strings.Contains(err.Error(), secret) {
+			t.Error("error leaks the shared secret")
+		}
+	})
 }
