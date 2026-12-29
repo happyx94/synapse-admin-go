@@ -40,6 +40,8 @@ type Client struct {
 	EventReports       *EventReportsService
 	UserReports        *UserReportsService
 	Federation         *FederationService
+	Statistics         *StatisticsService
+	ScheduledTasks     *ScheduledTasksService
 }
 
 // Option configures a Client.
@@ -111,6 +113,8 @@ func New(baseURL, accessToken string, opts ...Option) (*Client, error) {
 	c.EventReports = &EventReportsService{c}
 	c.UserReports = &UserReportsService{c}
 	c.Federation = &FederationService{c}
+	c.Statistics = &StatisticsService{c}
+	c.ScheduledTasks = &ScheduledTasksService{c}
 	return c, nil
 }
 

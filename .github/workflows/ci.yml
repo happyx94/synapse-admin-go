@@ -88,6 +88,7 @@ jobs:
       - name: Integration tests
         env:
           SYNAPSE_URL: http://127.0.0.1:8008
+          SYNAPSE_DB: ${{ matrix.db }}
         run: go test -tags integration -count=1 -v -run TestIntegration ./...
       - name: Synapse logs
         if: failure()

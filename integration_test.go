@@ -92,12 +92,11 @@ func TestIntegration(t *testing.T) {
 		t.Fatalf("IsAdmin(self) = %v, %v", ok, err)
 	}
 	// The tests send a burst of messages; lift the message rate limit.
-	if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(who.UserID)+"/override_ratelimit", nil,
-		map[string]int{"messages_per_second": 0, "burst_count": 0}, nil); err != nil {
+	if _, err := c.Users.SetRatelimitOverride(ctx, who.UserID, RatelimitOverride{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		c.Do(context.Background(), http.MethodDelete, "/_synapse/admin/v1/users/"+seg(who.UserID)+"/override_ratelimit", nil, nil, nil)
+		c.Users.DeleteRatelimitOverride(context.Background(), who.UserID)
 	})
 
 	t.Run("users", func(t *testing.T) {
@@ -605,6 +604,170 @@ func TestIntegration(t *testing.T) {
 		}
 		if err := c.Federation.ResetConnection(ctx, unknown); !IsNotFound(err) {
 			t.Errorf("unknown destination reset: %v", err)
+		}
+	})
+
+	t.Run("moderation", func(t *testing.T) {
+		// sp posts in a public room, gets suspended, rate limited and
+		// redacted; the lookups and statistics use the same account.
+		n := time.Now().UnixNano()
+		sp := fmt.Sprintf("@mod%d:%s", n, server)
+		email := fmt.Sprintf("mod%d@example.test", n)
+		extID := fmt.Sprintf("sub/%d:x@y", n) // '/' and '@' must survive escaping
+		if _, _, err := c.Users.Put(ctx, sp, UserUpdate{
+			Threepids:   &[]Threepid{{Medium: "email", Address: email}},
+			ExternalIDs: &[]ExternalID{{AuthProvider: "oidc-it", ExternalID: extID}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), sp, true) })
+
+		if id, err := c.Users.FindByThreepid(ctx, "email", email); err != nil || id != sp {
+			t.Errorf("FindByThreepid = %q, %v", id, err)
+		}
+		if _, err := c.Users.FindByThreepid(ctx, "email", "nobody-"+email); !IsNotFound(err) {
+			t.Errorf("FindByThreepid unknown: %v", err)
+		}
+		if id, err := c.Users.FindByExternalID(ctx, "oidc-it", extID); err != nil || id != sp {
+			t.Errorf("FindByExternalID = %q, %v", id, err)
+		}
+		if _, err := c.Users.FindByExternalID(ctx, "oidc-it", extID+"-nope"); !IsNotFound(err) {
+			t.Errorf("FindByExternalID unknown: %v", err)
+		}
+
+		if err := c.Users.SetSuspended(ctx, sp, true); err != nil {
+			t.Fatal(err)
+		}
+		if u, err := c.Users.Get(ctx, sp); err != nil || !u.Suspended {
+			t.Errorf("after suspend: %+v %v", u, err)
+		}
+		if err := c.Users.SetSuspended(ctx, sp, false); err != nil {
+			t.Fatal(err)
+		}
+		if u, err := c.Users.Get(ctx, sp); err != nil || u.Suspended {
+			t.Errorf("after unsuspend: %+v %v", u, err)
+		}
+
+		if o, err := c.Users.RatelimitOverride(ctx, sp); err != nil || o != nil {
+			t.Errorf("fresh override = %+v, %v", o, err)
+		}
+		if o, err := c.Users.SetRatelimitOverride(ctx, sp, RatelimitOverride{MessagesPerSecond: 3, BurstCount: 7}); err != nil || *o != (RatelimitOverride{3, 7}) {
+			t.Errorf("set override = %+v, %v", o, err)
+		}
+		if _, err := c.Users.SetRatelimitOverride(ctx, sp, RatelimitOverride{}); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := c.Users.RatelimitOverride(ctx, sp); err != nil || o == nil || *o != (RatelimitOverride{}) {
+			t.Errorf("zero override = %+v, %v", o, err)
+		}
+		if err := c.Users.DeleteRatelimitOverride(ctx, sp); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := c.Users.RatelimitOverride(ctx, sp); err != nil || o != nil {
+			t.Errorf("deleted override = %+v, %v", o, err)
+		}
+
+		var login struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := c.Do(ctx, http.MethodPost, "/_synapse/admin/v1/users/"+seg(sp)+"/login", nil, map[string]any{}, &login); err != nil {
+			t.Fatal(err)
+		}
+		var up struct {
+			ContentURI string `json:"content_uri"`
+		}
+		clientAPI(t, base, login.AccessToken, "POST", "/_matrix/media/v3/upload?filename=mod.txt", "text/plain", []byte("12345"), &up)
+		local := sp[1:strings.Index(sp, ":")]
+		eventually(t, "media statistics for "+sp, func() bool {
+			l, err := c.Statistics.UsersMedia(ctx, &UserMediaStatsOptions{SearchTerm: local})
+			return err == nil && l.Total == 1 && len(l.Users) == 1 && l.Users[0].UserID == sp &&
+				l.Users[0].MediaCount == 1 && l.Users[0].MediaLength == 5
+		})
+		seen := 0
+		for _, err := range c.Statistics.AllUsersMedia(ctx, &UserMediaStatsOptions{Limit: 1}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen++
+		}
+		if seen == 0 {
+			t.Error("AllUsersMedia returned nothing")
+		}
+		if rooms, err := c.Statistics.LargestRooms(ctx); os.Getenv("SYNAPSE_DB") == "postgres" {
+			if err != nil {
+				t.Errorf("LargestRooms on postgres: %v", err)
+			}
+		} else if os.Getenv("SYNAPSE_DB") == "sqlite" && err == nil {
+			t.Errorf("LargestRooms on sqlite should fail, got %+v", rooms)
+		}
+
+		var cr struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, tok, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"name":"Moderation","preset":"public_chat"}`), &cr)
+		t.Cleanup(func() { c.Rooms.Delete(context.Background(), cr.RoomID, DeleteRoomRequest{}) })
+		clientAPI(t, base, login.AccessToken, "POST", "/_matrix/client/v3/join/"+url.PathEscape(cr.RoomID), "application/json", []byte(`{}`), nil)
+		var sent struct {
+			EventID string `json:"event_id"`
+		}
+		clientAPI(t, base, login.AccessToken, "PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/send/m.room.message/mod1",
+			"application/json", []byte(`{"msgtype":"m.text","body":"buy cheap stuff"}`), &sent)
+
+		ev, err := c.Rooms.FetchEvent(ctx, sent.EventID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var before struct {
+			Sender  string         `json:"sender"`
+			Content map[string]any `json:"content"`
+		}
+		if err := json.Unmarshal(ev, &before); err != nil || before.Sender != sp || before.Content["body"] != "buy cheap stuff" {
+			t.Errorf("fetched event = %s, %v", ev, err)
+		}
+		if _, err := c.Rooms.FetchEvent(ctx, "$nope"+fmt.Sprint(n)); !IsNotFound(err) {
+			t.Errorf("FetchEvent unknown: %v", err)
+		}
+
+		redactID, err := c.Users.Redact(ctx, sp, RedactRequest{Rooms: []string{cr.RoomID}, Reason: "spam"})
+		if err != nil || redactID == "" {
+			t.Fatalf("Redact = %q, %v", redactID, err)
+		}
+		var st *RedactStatus
+		eventually(t, "redaction "+redactID, func() bool {
+			st, err = c.Users.RedactStatus(ctx, redactID)
+			return err == nil && st.Done()
+		})
+		if st.Status != RedactStatusComplete || len(st.FailedRedactions) != 0 {
+			t.Fatalf("redact status = %+v", st)
+		}
+		// The admin created the room, so the client API shows it the event as
+		// members see it now. FetchEvent returns the stored copy instead.
+		var after struct {
+			Content  map[string]any `json:"content"`
+			Unsigned struct {
+				RedactedBecause json.RawMessage `json:"redacted_because"`
+			} `json:"unsigned"`
+		}
+		clientAPI(t, base, tok, "GET", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/event/"+url.PathEscape(sent.EventID),
+			"application/json", nil, &after)
+		if len(after.Content) != 0 || len(after.Unsigned.RedactedBecause) == 0 {
+			t.Errorf("event not redacted: %+v", after)
+		}
+		if _, err := c.Users.RedactStatus(ctx, "no-such-redact"); !IsNotFound(err) {
+			t.Errorf("RedactStatus unknown: %v", err)
+		}
+
+		tasks, err := c.ScheduledTasks.List(ctx, &ScheduledTasksOptions{Actions: []string{"redact_all_events"}, ResourceID: sp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tasks) != 1 || tasks[0].ID != redactID || tasks[0].Status != TaskStatusComplete ||
+			tasks[0].ResourceID != sp || tasks[0].TimestampMS == 0 {
+			t.Errorf("tasks = %+v", tasks)
+		}
+		if tasks, err := c.ScheduledTasks.List(ctx, &ScheduledTasksOptions{ResourceID: sp, Statuses: []string{TaskStatusFailed}}); err != nil || len(tasks) != 0 {
+			t.Errorf("failed tasks = %+v, %v", tasks, err)
 		}
 	})
 }

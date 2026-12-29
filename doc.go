@@ -1,7 +1,8 @@
 // Package synapseadmin is a client for the Synapse homeserver admin API
-// (/_synapse/admin). It covers users, rooms, media, registration tokens,
-// background updates and a few server endpoints, with typed errors built from
-// the Matrix errcode in each failed response.
+// (/_synapse/admin). It covers users, rooms, media, moderation, registration
+// tokens, statistics, scheduled tasks, background updates and a few server
+// endpoints, with typed errors built from the Matrix errcode in each failed
+// response.
 //
 // Create a client with the URL of the homeserver and the access token of a
 // server admin:

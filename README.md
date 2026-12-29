@@ -4,7 +4,7 @@
 [![CI](https://github.com/happyx94/synapse-admin-go/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/synapse-admin-go/actions/workflows/ci.yml)
 
 Go client for the [Synapse](https://github.com/element-hq/synapse) admin API (`/_synapse/admin`): users, rooms,
-media, registration tokens and background updates.
+media, moderation, registration tokens, statistics and background updates.
 
 synapse-admin-go by Lu Labs, maintained by [@happyx94](https://github.com/happyx94). Not affiliated with or endorsed
 by Element or the Matrix.org Foundation.
@@ -55,6 +55,11 @@ for {
 // Quarantine an upload by its mxc URI.
 server, mediaID, err := synapseadmin.ParseMXC("mxc://example.org/abcdefgh")
 err = c.Media.Quarantine(ctx, server, mediaID)
+
+// Clean up after a spammer, then stop them posting.
+redactID, err := c.Users.Redact(ctx, "@spam:example.org", synapseadmin.RedactRequest{Reason: "spam"})
+st, err := c.Users.RedactStatus(ctx, redactID) // poll until st.Done()
+err = c.Users.SetSuspended(ctx, "@spam:example.org", true)
 ```
 
 The token must belong to a server admin. Get one by logging in as an admin user, or from Element under Settings > Help &
@@ -90,23 +95,25 @@ registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `
 
 ```go
 var out struct {
-	Users []json.RawMessage `json:"users"`
+	Chunk []json.RawMessage `json:"chunk"`
 }
-err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/statistics/users/media", nil, nil, &out)
+err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/rooms/!abc:example.org/messages", nil, nil, &out)
 ```
 
 ## Coverage
 
 | Area | Calls |
 |---|---|
-| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia |
-| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus |
+| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Devices, DeleteDevice, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia, SetSuspended, Redact, RedactStatus, RatelimitOverride/SetRatelimitOverride/DeleteRatelimitOverride, FindByThreepid, FindByExternalID |
+| Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus, FetchEvent |
 | Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
 | Event reports | List/All, Get (with the reported event), Delete |
 | User reports | List/All, Get, Delete (Synapse 1.152+) |
 | Federation | ListDestinations/AllDestinations, GetDestination, ListDestinationRooms/AllDestinationRooms, ResetConnection |
+| Statistics | UsersMedia/AllUsersMedia, LargestRooms (Postgres only) |
+| Scheduled tasks | List (Synapse 1.130+) |
 | Server | Version, RoomVersions, SendNotice, SendNoticeContent |
 | Client | WhoAmI |
 
