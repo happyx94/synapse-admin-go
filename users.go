@@ -54,7 +54,8 @@ type UserList struct {
 	Total     int       `json:"total"`
 }
 
-// ListUsersOptions filters and pages GET /_synapse/admin/v2/users.
+// ListUsersOptions filters and pages GET /_synapse/admin/v2/users (v3 with
+// OnlyDeactivated).
 // Nil pointers and empty strings are left out of the query.
 type ListUsersOptions struct {
 	From  PageToken
@@ -69,6 +70,10 @@ type ListUsersOptions struct {
 	Admins *bool
 	// Deactivated includes deactivated users when true.
 	Deactivated bool
+	// OnlyDeactivated returns only deactivated users. It switches the call to
+	// GET /_synapse/admin/v3/users, which older Synapse releases lack, and
+	// takes precedence over Deactivated.
+	OnlyDeactivated bool
 	// Locked includes locked users when true.
 	Locked bool
 	// OrderBy is a field name such as "name" or "creation_ts".
@@ -101,7 +106,7 @@ func (o *ListUsersOptions) query() url.Values {
 	if o.Admins != nil {
 		q.Set("admins", boolStr(*o.Admins))
 	}
-	if o.Deactivated {
+	if o.Deactivated || o.OnlyDeactivated {
 		q.Set("deactivated", "true")
 	}
 	if o.Locked {
@@ -131,8 +136,13 @@ func (s *UsersService) Get(ctx context.Context, userID string) (*User, error) {
 
 // List returns one page of users.
 func (s *UsersService) List(ctx context.Context, opts *ListUsersOptions) (*UserList, error) {
+	path := "/_synapse/admin/v2/users"
+	if opts != nil && opts.OnlyDeactivated {
+		// v3 reads deactivated=true as "only deactivated" instead of "also deactivated".
+		path = "/_synapse/admin/v3/users"
+	}
 	var l UserList
-	if err := s.c.Do(ctx, http.MethodGet, "/_synapse/admin/v2/users", opts.query(), nil, &l); err != nil {
+	if err := s.c.Do(ctx, http.MethodGet, path, opts.query(), nil, &l); err != nil {
 		return nil, err
 	}
 	return &l, nil

@@ -161,9 +161,84 @@ func TestIntegration(t *testing.T) {
 		if err != nil || !got.Deactivated {
 			t.Fatalf("after deactivate: %+v %v", got, err)
 		}
+		var gone, adminListed bool
+		for u, err := range c.Users.All(ctx, &ListUsersOptions{OnlyDeactivated: true}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone = gone || u.Name == uid
+			adminListed = adminListed || u.Name == who.UserID
+			if !u.Deactivated {
+				t.Errorf("OnlyDeactivated listed active user %s", u.Name)
+			}
+		}
+		if !gone || adminListed {
+			t.Errorf("OnlyDeactivated: deactivated user listed %v, admin listed %v", gone, adminListed)
+		}
 		if _, err := c.Users.Get(ctx, "@nobody-here:"+server); !IsNotFound(err) {
 			t.Errorf("missing user err = %v", err)
 		}
+	})
+
+	t.Run("login as and activity counts", func(t *testing.T) {
+		start := time.Now().Add(-time.Minute).UnixMilli()
+		u := fmt.Sprintf("@act%d:%s", time.Now().UnixNano(), server)
+		if _, _, err := c.Users.Put(ctx, u, UserUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Users.Deactivate(context.Background(), u, true) })
+		utok, err := c.Users.LoginAs(ctx, u, time.Now().Add(time.Hour).UnixMilli())
+		if err != nil || utok == "" {
+			t.Fatalf("login as: %v", err)
+		}
+		var me struct {
+			UserID string `json:"user_id"`
+		}
+		clientAPI(t, base, utok, "GET", "/_matrix/client/v3/account/whoami", "application/json", nil, &me)
+		if me.UserID != u {
+			t.Fatalf("whoami with login-as token = %q", me.UserID)
+		}
+		if devs, err := c.Users.Devices(ctx, u); err != nil || len(devs) != 0 {
+			t.Errorf("login as created a device: %+v %v", devs, err)
+		}
+		if _, err := c.Users.LoginAs(ctx, who.UserID, 0); !errors.Is(err, &Error{StatusCode: 400}) {
+			t.Errorf("login as self err = %v", err)
+		}
+		var cr struct {
+			RoomID string `json:"room_id"`
+		}
+		clientAPI(t, base, utok, "POST", "/_matrix/client/v3/createRoom", "application/json",
+			[]byte(`{"preset":"private_chat"}`), &cr)
+		t.Cleanup(func() {
+			bg := context.Background()
+			id, err := c.Rooms.Delete(bg, cr.RoomID, DeleteRoomRequest{})
+			if err == nil {
+				eventually(t, "room delete", func() bool {
+					st, _ := c.Rooms.DeleteStatus(bg, id)
+					return st != nil && st.Done()
+				})
+			}
+		})
+		clientAPI(t, base, utok, "POST", "/_matrix/client/v3/rooms/"+url.PathEscape(cr.RoomID)+"/invite", "application/json",
+			[]byte(`{"user_id":"`+who.UserID+`"}`), nil)
+		eventually(t, "invite count", func() bool {
+			n, err := c.Users.SentInviteCount(ctx, u, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n >= 1
+		})
+		if n, err := c.Users.SentInviteCount(ctx, u, time.Now().Add(time.Hour).UnixMilli()); err != nil || n != 0 {
+			t.Errorf("future invite count = %d %v", n, err)
+		}
+		eventually(t, "joined count", func() bool {
+			n, err := c.Users.CumulativeJoinedRoomCount(ctx, u, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n >= 1
+		})
+		clientAPI(t, base, utok, "POST", "/_matrix/client/v3/logout", "application/json", []byte(`{}`), nil)
 	})
 
 	t.Run("registration tokens", func(t *testing.T) {
@@ -362,6 +437,25 @@ func TestIntegration(t *testing.T) {
 		}
 		if err := c.Media.Unquarantine(ctx, srv, mid); err != nil {
 			t.Fatal(err)
+		}
+		eventually(t, "quarantine changes", func() bool {
+			var on, off bool
+			for ch, err := range c.Media.AllQuarantineChanges(ctx, 0) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ch.MediaID == mid && ch.Origin == srv {
+					if ch.Quarantined {
+						on = true
+					} else if on {
+						off = true
+					}
+				}
+			}
+			return on && off
+		})
+		if p, err := c.Media.QuarantineChanges(ctx, 0); err != nil || p.NextBatch <= 0 {
+			t.Fatalf("quarantine changes page: %+v %v", p, err)
 		}
 		ml, err := c.Users.Media(ctx, who.UserID, &ListUserMediaOptions{Limit: 10})
 		if err != nil || ml.Total < 1 {

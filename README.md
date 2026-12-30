@@ -61,6 +61,9 @@ redactID, err := c.Users.Redact(ctx, "@spam:example.org", synapseadmin.RedactReq
 st, err := c.Users.RedactStatus(ctx, redactID) // poll until st.Done()
 err = c.Users.SetSuspended(ctx, "@spam:example.org", true)
 
+// How many invites did they send in the last day?
+n, err := c.Users.SentInviteCount(ctx, "@spam:example.org", time.Now().Add(-24*time.Hour).UnixMilli())
+
 // Read a room's history newest first, only messages.
 for ev, err := range c.Rooms.AllMessages(ctx, "!abc:example.org", &synapseadmin.RoomMessagesOptions{
 	Dir:    "b",
@@ -116,19 +119,18 @@ registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `
 
 ```go
 var out struct {
-	InviteCount int `json:"invite_count"`
+	Features map[string]bool `json:"features"`
 }
-err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/users/@alice:example.org/sent_invite_count",
-	url.Values{"from_ts": {"0"}}, nil, &out)
+err := c.Do(ctx, http.MethodGet, "/_synapse/admin/v1/experimental_features/@alice:example.org", nil, nil, &out)
 ```
 
 ## Coverage
 
 | Area | Calls |
 |---|---|
-| Users | Get, List/All, Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Memberships, Devices, Device, CreateDevice, SetDeviceDisplayName, DeleteDevice, DeleteDevices, Pushers, AccountData, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia, SetSuspended, Redact, RedactStatus, RatelimitOverride/SetRatelimitOverride/DeleteRatelimitOverride, FindByThreepid, FindByExternalID, RegisterWithSharedSecret |
+| Users | Get, List/All (OnlyDeactivated uses v3), Put, Deactivate, ResetPassword, IsAdmin/SetAdmin, SetShadowBan, JoinedRooms, Memberships, Devices, Device, CreateDevice, SetDeviceDisplayName, DeleteDevice, DeleteDevices, Pushers, AccountData, Whois, UsernameAvailable, Media/AllMedia, DeleteMedia, SetSuspended, Redact, RedactStatus, RatelimitOverride/SetRatelimitOverride/DeleteRatelimitOverride, FindByThreepid, FindByExternalID, RegisterWithSharedSecret, LoginAs, SentInviteCount and CumulativeJoinedRoomCount (1.122+) |
 | Rooms | List/All, Get, Members, State, BlockStatus/SetBlocked, JoinUser, JoinSelf, MakeRoomAdmin, Upgrade, Delete (v2), DeleteStatus, DeleteStatusesForRoom, PurgeHistory, PurgeHistoryStatus, FetchEvent, Messages/AllMessages, EventContext, TimestampToEvent, ForwardExtremities, DeleteForwardExtremities, Hierarchy/AllHierarchy (Synapse 1.142+) |
-| Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache |
+| Media | Info, InRoom, Quarantine/Unquarantine, QuarantineRoom, QuarantineUser, Protect/Unprotect, Delete, DeleteBefore, PurgeRemoteCache, QuarantineChanges/AllQuarantineChanges (Synapse 1.152+) |
 | Registration tokens | List, Get, Create, Update, Delete |
 | Background updates | Status, Enabled, SetEnabled, StartJob, StartEventResign (Synapse 1.152+) |
 | Event reports | List/All, Get (with the reported event), Delete |
