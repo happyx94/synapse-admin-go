@@ -2,6 +2,7 @@ package synapseadmin
 
 import (
 	"context"
+	"encoding/json"
 	"iter"
 	"net/http"
 	"net/url"
@@ -13,6 +14,22 @@ type QuarantineChange struct {
 	Origin      string `json:"origin"`
 	MediaID     string `json:"media_id"`
 	Quarantined bool   `json:"quarantined"`
+}
+
+// UnmarshalJSON accepts quarantined as a boolean or as 0/1, which Synapse
+// sends on SQLite.
+func (q *QuarantineChange) UnmarshalJSON(b []byte) error {
+	type plain QuarantineChange
+	var v struct {
+		plain
+		Quarantined flexBool `json:"quarantined"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*q = QuarantineChange(v.plain)
+	q.Quarantined = bool(v.Quarantined)
+	return nil
 }
 
 // QuarantineChangesPage is one page of quarantine changes, oldest first.

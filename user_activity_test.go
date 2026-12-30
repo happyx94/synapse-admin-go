@@ -94,8 +94,8 @@ func TestUsersListOnlyDeactivated(t *testing.T) {
 
 func TestMediaQuarantineChanges(t *testing.T) {
 	c, ft := newTestClient(t,
-		fakeResp{body: `{"next_batch":2,"changes":[{"origin":"example.org","media_id":"m1","quarantined":true},{"origin":"remote.example.org","media_id":"m2","quarantined":true}]}`},
-		fakeResp{body: `{"next_batch":3,"changes":[{"origin":"example.org","media_id":"m1","quarantined":false}]}`},
+		fakeResp{body: `{"next_batch":2,"changes":[{"origin":"example.org","media_id":"m1","quarantined":true},{"origin":"remote.example.org","media_id":"m2","quarantined":1}]}`},
+		fakeResp{body: `{"next_batch":3,"changes":[{"origin":"example.org","media_id":"m1","quarantined":0}]}`},
 		fakeResp{body: `{"next_batch":3,"changes":[]}`},
 	)
 	var got []QuarantineChange
@@ -105,7 +105,7 @@ func TestMediaQuarantineChanges(t *testing.T) {
 		}
 		got = append(got, ch)
 	}
-	if len(got) != 3 || got[1].Origin != "remote.example.org" || got[2].Quarantined {
+	if len(got) != 3 || got[1].Origin != "remote.example.org" || !got[0].Quarantined || !got[1].Quarantined || got[2].Quarantined {
 		t.Fatalf("changes = %+v", got)
 	}
 	want := []string{
