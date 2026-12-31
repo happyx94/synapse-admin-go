@@ -107,6 +107,9 @@ func (s *RoomsService) List(ctx context.Context, opts *ListRoomsOptions) (*RoomL
 }
 
 // All iterates over every room matching opts.
+//
+// Synapse pages rooms by offset, so deleting rooms inside the loop can shift
+// later pages and skip rooms. Collect the room IDs first, then delete them.
 func (s *RoomsService) All(ctx context.Context, opts *ListRoomsOptions) iter.Seq2[Room, error] {
 	return func(yield func(Room, error) bool) {
 		o := ListRoomsOptions{}

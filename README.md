@@ -115,6 +115,30 @@ case synapseadmin.HasErrCode(err, synapseadmin.ErrCodeUnknownToken):
 Update requests send only the fields you set. Where Synapse treats `null` differently from a missing field (a
 registration token's use limit, a user's type), use `synapseadmin.Value(x)` or `synapseadmin.Null[T]()`.
 
+### Changing things while you page
+
+`Users.All`, `Users.AllMedia`, `Rooms.All` and the report iterators page by offset. If the loop deletes what it
+walks (or deactivates users, which drops them from the default list), later pages shift and items get skipped. Collect
+first, then act:
+
+```go
+var ids []string
+for m, err := range c.Users.AllMedia(ctx, "@spam:example.org", nil) {
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids = append(ids, m.MediaID)
+}
+for _, id := range ids {
+	if _, err := c.Media.Delete(ctx, "example.org", id); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+For one user's media, `Users.DeleteMedia` deletes server side, one page per call (100 by default), so call it until
+`Total` is 0.
+
 ### Anything not wrapped yet
 
 ```go

@@ -150,6 +150,10 @@ func (s *UsersService) List(ctx context.Context, opts *ListUsersOptions) (*UserL
 
 // All iterates over every user matching opts, fetching pages as needed.
 // Iteration stops after the first error, which is yielded with a zero User.
+//
+// Synapse pages users by offset. Deactivating users inside the loop (they
+// drop out of the default list) or creating them shifts later pages, so users
+// get skipped or repeated. Collect the IDs first, then act on them.
 func (s *UsersService) All(ctx context.Context, opts *ListUsersOptions) iter.Seq2[User, error] {
 	return func(yield func(User, error) bool) {
 		o := ListUsersOptions{}
@@ -444,6 +448,10 @@ func (s *UsersService) Media(ctx context.Context, userID string, opts *ListUserM
 }
 
 // AllMedia iterates over every piece of media a local user uploaded.
+//
+// Synapse pages media by offset, so deleting media inside the loop shifts
+// later pages and skips items. Collect the media IDs first and delete after
+// the loop, or call DeleteMedia until it deletes nothing.
 func (s *UsersService) AllMedia(ctx context.Context, userID string, opts *ListUserMediaOptions) iter.Seq2[UserMedia, error] {
 	return func(yield func(UserMedia, error) bool) {
 		o := ListUserMediaOptions{}
